@@ -49,6 +49,14 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - Rules, decisions, routines, prompts, and skills are saved in a repo through a PR (usually `DerekRoberts/brain`; universal rules here).
 - The user's desktop `dt14` is last-resort only, and only with the user's explicit per-use approval.
 
+## Directing work
+
+- One to three goals at a time. Park the rest as an issue instead of starting them.
+- Define done first, in one or two sentences, before work starts. If an ask has no done line, ask for it before starting.
+- Check finished work against that definition and the original ask, not against how the work feels.
+- Escalate only real decisions. Reversible work proceeds without asking.
+- Correct the user when they are wrong, with evidence. Disagree plainly instead of agreeing to keep the conversation smooth. A wrong answer costs more than a declined one.
+
 # Engineering
 
 - Run test runners, compilers, and migrations in containers, not on the host, with at most 2 workers (Jest `--maxWorkers=2`/`--runInBand`; Vitest `--maxConcurrency=2`/`--threads=false`). Recipes: `podman-runner` skill. Docker and Podman are interchangeable; use Podman where it is the only one installed.
