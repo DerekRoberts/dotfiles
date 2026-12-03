@@ -49,6 +49,25 @@ wire_git() {
     fi
 }
 
+configure_dropbox_rclone() {
+    local rclone_bin="$HOME/.local/bin/rclone"
+    local reply=""
+    [[ -x "$rclone_bin" ]] || return 0
+    grep -qx "dropbox:" < <("$rclone_bin" listremotes 2>/dev/null) && return 0
+
+    if [[ -t 0 && -t 1 && -z "${CI:-}" ]]; then
+        read -r -p "Authorize rclone 'dropbox' remote now? [y/N] " reply
+        if [[ "$reply" =~ ^[Yy]$ ]]; then
+            "$rclone_bin" config create dropbox dropbox \
+                || warn "Dropbox authorization skipped or failed (run: rclone config create dropbox dropbox)"
+        else
+            info "Skipped Dropbox authorization (run: rclone config create dropbox dropbox)"
+        fi
+    else
+        warn "rclone 'dropbox' remote not configured (run: rclone config create dropbox dropbox)"
+    fi
+}
+
 # ── Update Helpers & Cleanup ─────────────────────────────────────────────────
 
 install_update_helpers() {
@@ -598,6 +617,7 @@ main() {
     wire_git
     install_update_helpers
     install_native_tools
+    configure_dropbox_rclone
     if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
         && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
         && command -v systemctl &>/dev/null; then
