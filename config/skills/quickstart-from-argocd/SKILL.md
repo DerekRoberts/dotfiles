@@ -195,7 +195,7 @@ flowchart LR
 **Objective**: Automate promotion to TEST on merge to `main` with zero image rebuilding.
 
 1. **Merge Workflow (`.github/workflows/merge.yml`)**:
-   - Trigger on `push: branches: [main]` (with `paths-ignore` for markdown).
+   - Trigger on `push: branches: [main]` (with deployable `paths:` for app code, charts, and deployer workflow).
    - Concurrency: `group: Merge`, `cancel-in-progress: false` (locks against `release.yml`).
    - Job `init`:
      - Use `bcgov/action-get-pr` to resolve the squash-merge commit to its source PR number.
