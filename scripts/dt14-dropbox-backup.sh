@@ -37,8 +37,9 @@ flock -n 9 || {
 
 command -v rclone >/dev/null 2>&1 || fail "rclone not found in PATH"
 [[ -d "$INSYNC_DIR" ]] || fail "Insync folder $INSYNC_DIR not found"
-grep -qx "${RCLONE_REMOTE}:" < <(rclone listremotes 2>/dev/null) \
-    || fail "rclone remote '${RCLONE_REMOTE}' not configured (run: rclone config)"
+DEST_REMOTE="${RCLONE_DEST%%:*}"
+grep -qx "${DEST_REMOTE}:" < <(rclone listremotes 2>/dev/null) \
+    || fail "rclone remote '${DEST_REMOTE}' not configured (run: rclone config)"
 
 log "starting rclone sync $INSYNC_DIR -> $RCLONE_DEST"
 if ! rclone sync "$INSYNC_DIR" "$RCLONE_DEST" --exclude ".DS_Store" >> "$LOG_FILE" 2>&1; then

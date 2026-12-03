@@ -598,6 +598,12 @@ main() {
     wire_git
     install_update_helpers
     install_native_tools
+    if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
+        && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
+        && command -v systemctl &>/dev/null; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user enable --now dt14-dropbox-mirror.timer >/dev/null 2>&1 || true
+    fi
     install_antigravity
     install_cursor
     install_grok_bot
