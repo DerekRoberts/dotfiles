@@ -2,9 +2,9 @@
 name: handle-my-tasks
 description: >-
   Use when the user says "handle my tasks", "work the board", "work my queue"
-  or similar. Picks items from tracked queues in priority order (bcgov Project
-  16, then `next`-labeled issues in DerekRoberts/brain and DerekRoberts/dotfiles,
-  then MinionTech Project 1) and has Sonnet worker subagents build them as PRs,
+  or similar. Picks items from tracked queues in priority order (open issues in
+  DerekRoberts/brain and DerekRoberts/dotfiles, then bcgov Project 16, then
+  MinionTech Project 1) and has Sonnet worker subagents build them as PRs,
   while this session (Opus) plans, checks and reports. Add "dry run" to only
   list what it would pick.
 ---
@@ -14,10 +14,10 @@ description: >-
 ## Run
 
 1. **Read the rules first.** Read `~/Repos/brain/config/instructions.md` (Bot Lanes: pick order, claiming, Active, Waiting), `~/Repos/brain/repo-rules.md` (role per repo) and `~/Repos/brain/bots/project-queue.md`. If any is missing, stop and say so.
-2. **List the queues** in priority order, checking Step 3 eligibility for a queue before deciding whether to advance to the next:
-   a. **bcgov Project 16:** `gh project item-list 16 --owner bcgov --limit 500 --format json`. Candidates are `Next` top-down, then `Backlog`; nothing else. Drop archived repos, repos not in `repo-rules.md`, and work outside the repo's role.
-   b. **Personal control-plane (`next`-labeled issues):** if Project 16 yields no eligible items after Step 3, run `gh issue list --repo DerekRoberts/brain --label next --state open --limit 200 --json number,title,labels,createdAt,url` and the same for `DerekRoberts/dotfiles`. Exclude any also labeled `idea`, sort the combined set oldest-first (`createdAt`), and ignore issues without `next`.
-   c. **MinionTech Project 1 fallback:** if neither Project 16 nor the `next`-labeled repos yields an eligible item after Step 3, run `gh project item-list 1 --owner MinionTech --limit 600 --format json` (`Next` top-down, then `Backlog`; skip `idea`-labeled items).
+2. **List the queues** in priority order (`2a` → `2b` → `2c`), evaluating Step 3 eligibility before advancing so the run fills up to the Step 4 cap of 2 eligible items:
+   a. **Personal control-plane (`DerekRoberts/brain`, `DerekRoberts/dotfiles`):** `gh issue list --repo DerekRoberts/brain --state open --limit 200 --json number,title,createdAt,url` and the same for `DerekRoberts/dotfiles`. Skip Renovate's Dependency Dashboard and sort the combined set oldest-first (`createdAt`).
+   b. **bcgov Project 16:** `gh project item-list 16 --owner bcgov --limit 500 --format json`. Candidates are `Next` top-down, then `Backlog` only when `Next` is empty; nothing else. Drop archived repos, repos not in `repo-rules.md`, and work outside the repo's role.
+   c. **MinionTech Project 1:** `gh project item-list 1 --owner MinionTech --limit 600 --format json`. Candidates are `Next` top-down, then `Backlog` only when `Next` is empty; never pick `New`, `Parked`, `Waiting`, `Active`, or `Done`.
 3. **Claim & readiness check, live.** For each candidate, run `gh pr list --repo <repo> --state open --search "<number>"` and check for a branch naming it; skip any with an open PR or branch unless the existing-work rule in Bot Lanes says to continue it, and skip any without a clear done state (the user, not you, supplies a missing brief).
 4. **Cap.** Take at most 2 eligible items per run unless the user names more. If the user said "dry run", stop here: list each pick, or skip, with the reason.
 5. **Delegate.** Spawn one worker per item with the Agent tool: `model: "sonnet"`, `isolation: "worktree"`, in parallel. Each prompt must stand alone (workers do not see this chat): issue link and body, repo role and scope, the done state, the path `~/Repos/dotfiles/config/instructions.md` and `~/Repos/brain/config/instructions.md` to follow, and the required return: PR link plus the three-line summary (What changes / What could go wrong / How it was verified). Do not read repos or run tests in this session.
