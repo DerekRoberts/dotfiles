@@ -110,6 +110,9 @@ install_maintenance_tools() {
             if [[ -f "$DOTFILES_DIR/config/systemd/kio-trash-sync.path" ]]; then
                 systemctl --user enable --now kio-trash-sync.path >/dev/null 2>&1 || true
             fi
+            if [[ -f "$DOTFILES_DIR/config/systemd/dt14-dropbox-mirror.timer" ]]; then
+                systemctl --user enable --now dt14-dropbox-mirror.timer >/dev/null 2>&1 || true
+            fi
         fi
         success "systemd user units installed & enabled"
     fi
