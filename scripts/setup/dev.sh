@@ -88,6 +88,11 @@ install_update_helpers() {
         success "Installed dt14-dropbox-backup → $HOME/.local/bin/dt14-dropbox-backup"
     fi
 
+    if [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
+        install_copy "$DOTFILES_DIR/scripts/dt14-backup.sh" "$HOME/.local/bin/dt14-backup"
+        success "Installed dt14-backup → $HOME/.local/bin/dt14-backup"
+    fi
+
     if [[ -L "$HOME/.copilot.md" ]]; then
         rm -f "$HOME/.copilot.md"
         info "Removed legacy ~/.copilot.md"
@@ -117,7 +122,7 @@ asset_name_from_pattern() {
 }
 
 is_archive_asset() {
-    [[ "$1" =~ \.(tar\.gz|tgz|zip)$ ]]
+    [[ "$1" =~ \.(tar\.gz|tgz|zip|bz2)$ ]]
 }
 
 # Final URL after /releases/latest redirect, e.g. .../releases/tag/v2.98.0
@@ -219,6 +224,8 @@ fetch_tarball_bins() {
     tmp_dir="$(mktemp -d "${BIN_DIR}/.tmpdir.XXXXXX")"
     if [[ "$url" == *.zip ]]; then
         tmp_file="$tmp_dir/asset.zip"
+    elif [[ "$url" == *.bz2 ]]; then
+        tmp_file="$tmp_dir/asset.bz2"
     else
         tmp_file="$tmp_dir/asset.tar.gz"
     fi
@@ -232,7 +239,10 @@ fetch_tarball_bins() {
     elif [[ "$url" == *.zip ]] && ! unzip -q -o "$tmp_file" -d "$tmp_dir"; then
         warn "Failed to extract $url"
         rc=1
-    elif [[ "$url" != *.zip ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
+    elif [[ "$url" == *.bz2 ]] && ! bzip2 -dc "$tmp_file" > "$tmp_dir/$1"; then
+        warn "Failed to extract $url"
+        rc=1
+    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
         warn "Failed to extract $url"
         rc=1
     elif ! install_bins_from_dir "$tmp_dir" "$@"; then
@@ -374,6 +384,7 @@ install_cli_tools() {
     tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_linux_amd64.tar.gz"
     tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-x86_64-unknown-linux-gnu.tar.gz" "uv uvx"
     tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-linux-amd64.zip"
+    tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_linux_amd64.bz2"
     tool_job oc             install_oc
     tool_job helm           install_helm
     wait_steps || failed=1
@@ -623,6 +634,12 @@ main() {
         && command -v systemctl &>/dev/null; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         systemctl --user enable --now dt14-dropbox-mirror.timer >/dev/null 2>&1 || true
+    fi
+    if [[ -x "$HOME/.local/bin/dt14-backup" && -x "$HOME/.local/bin/restic" ]] \
+        && [[ -f "$HOME/.config/systemd/user/dt14-media-backup.timer" ]] \
+        && command -v systemctl &>/dev/null; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user enable --now dt14-media-backup.timer >/dev/null 2>&1 || true
     fi
     install_antigravity
     install_cursor
