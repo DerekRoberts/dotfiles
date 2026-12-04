@@ -136,7 +136,7 @@ In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup
 
 ## Offline Media Backup (`restic`)
 
-In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/` and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting).
+In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/` and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
 
 One-time setup on `dt14`:
 1. Create `~/.config/restic/password` (`chmod 600`) and save a copy in your password manager.

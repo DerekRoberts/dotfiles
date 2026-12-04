@@ -104,7 +104,8 @@ command -v restic >/dev/null 2>&1 || fail "restic not found in PATH"
 case "${1:-}" in
     --all-media)
         log "all-media run"
-        mapfile -t devices < <(lsblk -rno PATH,LABEL 2>/dev/null | awk '$2 ~ /^DT14-BACKUP-/ {print $1}')
+        lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null)" || fail "lsblk failed while scanning backup media"
+        mapfile -t devices < <(awk '$2 ~ /^DT14-BACKUP-/ {print $1}' <<< "$lsblk_out")
         if [[ "${#devices[@]}" -eq 0 ]]; then
             log "no DT14-BACKUP-* media found, nothing to do"
             exit 0
