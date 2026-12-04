@@ -49,6 +49,25 @@ wire_git() {
     fi
 }
 
+configure_dropbox_rclone() {
+    local rclone_bin="$HOME/.local/bin/rclone"
+    local reply=""
+    [[ -x "$rclone_bin" ]] || return 0
+    grep -qx "dropbox:" < <("$rclone_bin" listremotes 2>/dev/null) && return 0
+
+    if [[ -t 0 && -t 1 && -z "${CI:-}" ]]; then
+        read -r -p "Authorize rclone 'dropbox' remote now? [y/N] " reply
+        if [[ "$reply" =~ ^[Yy]$ ]]; then
+            "$rclone_bin" config create dropbox dropbox \
+                || warn "Dropbox authorization skipped or failed (run: rclone config create dropbox dropbox)"
+        else
+            info "Skipped Dropbox authorization (run: rclone config create dropbox dropbox)"
+        fi
+    else
+        warn "rclone 'dropbox' remote not configured (run: rclone config create dropbox dropbox)"
+    fi
+}
+
 # ── Update Helpers & Cleanup ─────────────────────────────────────────────────
 
 install_update_helpers() {
@@ -62,6 +81,11 @@ install_update_helpers() {
     if [[ -f "$DOTFILES_DIR/scripts/pr-ready-check.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/pr-ready-check.sh" "$HOME/.local/bin/pr-ready-check"
         success "Installed pr-ready-check → $HOME/.local/bin/pr-ready-check"
+    fi
+
+    if [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
+        install_copy "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" "$HOME/.local/bin/dt14-dropbox-backup"
+        success "Installed dt14-dropbox-backup → $HOME/.local/bin/dt14-dropbox-backup"
     fi
 
     if [[ -L "$HOME/.copilot.md" ]]; then
@@ -92,8 +116,8 @@ asset_name_from_pattern() {
     printf '%s\n' "${asset//\{ver\}/$ver}"
 }
 
-is_tarball_asset() {
-    [[ "$1" =~ \.(tar\.gz|tgz)$ ]]
+is_archive_asset() {
+    [[ "$1" =~ \.(tar\.gz|tgz|zip)$ ]]
 }
 
 # Final URL after /releases/latest redirect, e.g. .../releases/tag/v2.98.0
@@ -173,7 +197,7 @@ fetch_gh_release() {
     asset_name="$(asset_name_from_pattern "$asset_pattern" "$tag")"
     url="https://github.com/$repo/releases/download/${tag}/${asset_name}"
 
-    if is_tarball_asset "$asset_name"; then
+    if is_archive_asset "$asset_name"; then
         fetch_tarball_bins "$url" "${bins[@]}" || rc=1
     else
         fetch_raw_bin "$url" "$name" || rc=1
@@ -193,7 +217,11 @@ fetch_tarball_bins() {
     local url="$1"; shift
     local tmp_dir tmp_file rc=0
     tmp_dir="$(mktemp -d "${BIN_DIR}/.tmpdir.XXXXXX")"
-    tmp_file="$tmp_dir/asset.tar.gz"
+    if [[ "$url" == *.zip ]]; then
+        tmp_file="$tmp_dir/asset.zip"
+    else
+        tmp_file="$tmp_dir/asset.tar.gz"
+    fi
 
     if ! curl "${GH_CURL_FILE[@]}" "$url" -o "$tmp_file"; then
         warn "Failed to download $url"
@@ -201,7 +229,10 @@ fetch_tarball_bins() {
     elif [[ -n "${EXPECTED_SHA256:-}" ]] && ! verify_sha256 "$tmp_file" "$EXPECTED_SHA256"; then
         warn "Checksum mismatch for $url — refusing to install"
         rc=1
-    elif ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
+    elif [[ "$url" == *.zip ]] && ! unzip -q -o "$tmp_file" -d "$tmp_dir"; then
+        warn "Failed to extract $url"
+        rc=1
+    elif [[ "$url" != *.zip ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
         warn "Failed to extract $url"
         rc=1
     elif ! install_bins_from_dir "$tmp_dir" "$@"; then
@@ -342,6 +373,7 @@ install_cli_tools() {
     tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.linux.x86_64.tar.gz"
     tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_linux_amd64.tar.gz"
     tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-x86_64-unknown-linux-gnu.tar.gz" "uv uvx"
+    tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-linux-amd64.zip"
     tool_job oc             install_oc
     tool_job helm           install_helm
     wait_steps || failed=1
@@ -585,6 +617,13 @@ main() {
     wire_git
     install_update_helpers
     install_native_tools
+    configure_dropbox_rclone
+    if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
+        && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
+        && command -v systemctl &>/dev/null; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user enable --now dt14-dropbox-mirror.timer >/dev/null 2>&1 || true
+    fi
     install_antigravity
     install_cursor
     install_grok_bot

@@ -1,0 +1,13 @@
+[Unit]
+Description=Mirror Insync folder to Dropbox via rclone (dt14)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dt14-dropbox-backup
+StandardOutput=journal
+StandardError=journal
+Nice=15
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle

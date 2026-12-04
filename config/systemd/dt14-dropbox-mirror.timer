@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 2 hours Dropbox backup of Insync folder (dt14)
+
+[Timer]
+OnCalendar=*-*-* 00/2:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

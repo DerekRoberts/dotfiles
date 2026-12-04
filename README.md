@@ -13,6 +13,7 @@ Declarative, single-command workstation setup and configuration for **Fedora Kin
   - Spectacle screenshots and video screen recordings route automatically into `~/Downloads`.
   - Left auto-hiding panel (`dodgewindows`, 72px), `DarkestHour` wallpaper, and natural scrolling.
 - **Automated Updates**: Systemd user service (`dotfiles-update.service`) running `updown --background` at login with a 23-hour idempotency guard.
+- **Dropbox Backup (`rclone`)**: 2-hourly systemd user timer (`dt14-dropbox-mirror.timer`) running `dt14-dropbox-backup` to one-way sync `~/Documents` → `dropbox:dt14-documents` without a local `~/Dropbox` daemon.
 
 ## Quick Start
 
@@ -123,6 +124,15 @@ Two other deliberate trade-offs:
   key. Harden with `TPM2_PIN=yes` (recommended) or `TPM2_PCRS=7+11` to also
   bind the booted kernel, which requires re-running after each kernel update.
 
+## Dropbox Backup (`rclone`)
+
+In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup` to `~/.local/bin/`, prompts to authorize the `dropbox:` remote (`rclone config create dropbox dropbox`), and enables `dt14-dropbox-mirror.timer` (every 2 hours, `Persistent=true`).
+
+- **Run now:** `systemctl --user start dt14-dropbox-mirror.service`
+- **View log / status:** `tail -f ~/.local/share/dt14-backup/dropbox.log` or `systemctl --user status dt14-dropbox-mirror.service`
+- **Live transfer progress:** `~/.local/bin/rclone sync ~/Documents dropbox:dt14-documents -P --exclude ".DS_Store"`
+- **Check remote size:** `~/.local/bin/rclone size dropbox:dt14-documents`
+
 ## Repository Structure
 
 ```
@@ -147,15 +157,18 @@ Two other deliberate trade-offs:
 │   ├── kde/
 │   │   └── user-places.xbel           # Dolphin sidebar bookmarks
 │   ├── systemd/
-│   │   └── dotfiles-update.service    # User systemd service for updates
+│   │   ├── dotfiles-update.service    # User systemd service for updates
+│   │   ├── dt14-dropbox-mirror.service # Oneshot rclone sync service
+│   │   └── dt14-dropbox-mirror.timer  # 2-hourly Dropbox backup timer
 │   └── repos.txt                      # Repositories cloned during dev setup
 ├── scripts/
 │   ├── setup/                         # Modular setup subsystem scripts
 │   │   ├── core.sh                    # Shell profiles, XDG dirs, systemd, Dolphin places & MIME defaults
 │   │   ├── desktop.sh                 # KDE Plasma layout, panel, notifications & natural scrolling
 │   │   ├── apps.sh                    # Application installers (Chrome, VLC, Yakuake, Insync)
-│   │   └── dev.sh                     # Toolchains (jq, gh, uv, nvm; `--tools` for CLIs only), AI assistants, oc, helm & repos
+│   │   └── dev.sh                     # Toolchains (jq, gh, uv, rclone, nvm; `--tools` for CLIs only), AI assistants, oc, helm & repos
 │   ├── lib.sh                         # Shared helpers: output, install_copy, download guards
+│   ├── dt14-dropbox-backup.sh         # One-way rclone sync of ~/Documents to dropbox:dt14-documents
 │   ├── updown.sh                      # Workstation updater script (installed to ~/.local/bin/updown)
 │   ├── clone-repos.sh                 # Idempotent repository cloner
 │   ├── tpm-enroll.sh                  # Optional TPM2 disk unlock helper (see Supply Chain below)
