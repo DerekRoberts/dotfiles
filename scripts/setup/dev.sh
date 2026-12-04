@@ -68,6 +68,60 @@ configure_dropbox_rclone() {
     fi
 }
 
+configure_restic_backup() {
+    local restic_bin="$HOME/.local/bin/restic"
+    local pw_dir="$HOME/.config/restic"
+    local pw_file="$pw_dir/password"
+    local reply="" pw1="" pw2=""
+
+    [[ -x "$restic_bin" ]] || return 0
+
+    if [[ ! -f "$pw_file" ]]; then
+        if [[ -t 0 && -t 1 && -z "${CI:-}" ]]; then
+            read -r -p "Create restic backup passphrase at $pw_file now? [y/N] " reply
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+                read -r -s -p "Enter restic passphrase: " pw1; echo
+                read -r -s -p "Confirm restic passphrase: " pw2; echo
+                if [[ -z "$pw1" ]]; then
+                    warn "Empty passphrase — skipped (create $pw_file with chmod 600)"
+                elif [[ "$pw1" != "$pw2" ]]; then
+                    warn "Passphrases did not match — skipped (create $pw_file with chmod 600)"
+                else
+                    mkdir -p "$pw_dir"
+                    chmod 700 "$pw_dir"
+                    install -m 600 /dev/null "$pw_file"
+                    printf '%s\n' "$pw1" > "$pw_file"
+                    success "Created $pw_file (chmod 600) — save a copy in your password manager"
+                fi
+                unset pw1 pw2
+            else
+                info "Skipped restic passphrase (create $pw_file with chmod 600)"
+            fi
+        else
+            warn "restic password file not configured (create $pw_file with chmod 600)"
+        fi
+    fi
+
+    if [[ -t 0 && -t 1 && -z "${CI:-}" ]] && command -v lsblk &>/dev/null; then
+        local lsblk_out dev label mount_point
+        lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null || true)"
+        while IFS=' ' read -r dev label; do
+            [[ -n "$dev" && "$label" =~ ^DT14-BACKUP- ]] || continue
+            mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+            if [[ -z "$mount_point" ]] && command -v udisksctl &>/dev/null; then
+                udisksctl mount -b "$dev" --no-user-interaction >/dev/null 2>&1 || true
+                mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+            fi
+            [[ -n "$mount_point" && -d "$mount_point" && ! -f "$mount_point/.dt14-backup-target" ]] || continue
+            read -r -p "Mark $label ($mount_point) as a dt14 backup target? [y/N] " reply
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+                touch "$mount_point/.dt14-backup-target"
+                success "Created $mount_point/.dt14-backup-target"
+            fi
+        done <<< "$lsblk_out"
+    fi
+}
+
 # ── Update Helpers & Cleanup ─────────────────────────────────────────────────
 
 install_update_helpers() {
@@ -629,6 +683,7 @@ main() {
     install_update_helpers
     install_native_tools
     configure_dropbox_rclone
+    configure_restic_backup
     if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
         && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
         && command -v systemctl &>/dev/null; then

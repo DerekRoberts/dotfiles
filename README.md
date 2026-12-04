@@ -136,12 +136,9 @@ In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup
 
 ## Offline Media Backup (`restic`)
 
-In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/` and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
+In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/`, prompts on first run to create `~/.config/restic/password` (`chmod 600`) and mark any attached `DT14-BACKUP-*` drive with `.dt14-backup-target`, and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
 
-One-time setup on `dt14`:
-1. Create `~/.config/restic/password` (`chmod 600`) and save a copy in your password manager.
-2. Label each target drive `DT14-BACKUP-SD` / `DT14-BACKUP-A` / `DT14-BACKUP-B` and create an empty `.dt14-backup-target` marker file at its root (`dt14-backup` refuses media without it).
-3. Run the initial backup by hand (`~/.local/bin/dt14-backup --all-media`) or trigger the service (`systemctl --user start dt14-media-backup.service`).
+Save a copy of your `~/.config/restic/password` passphrase in your password manager, label each target drive `DT14-BACKUP-SD` / `DT14-BACKUP-A` / `DT14-BACKUP-B`, and run the initial backup when ready (`~/.local/bin/dt14-backup --all-media` or `systemctl --user start dt14-media-backup.service`).
 
 - **View log / status:** `tail -f ~/.local/share/dt14-backup/backup.log` or `systemctl --user status dt14-media-backup.service`
 
