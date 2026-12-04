@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Insync folder to removable media via restic (dt14)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/dt14-backup --all-media
+StandardOutput=journal
+StandardError=journal
+Nice=15
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle

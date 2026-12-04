@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily backup of Insync folder to removable media (dt14)
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

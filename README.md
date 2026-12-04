@@ -14,6 +14,7 @@ Declarative, single-command workstation setup and configuration for **Fedora Kin
   - Left auto-hiding panel (`dodgewindows`, 72px), `DarkestHour` wallpaper, and natural scrolling.
 - **Automated Updates**: Systemd user service (`dotfiles-update.service`) running `updown --background` at login with a 23-hour idempotency guard.
 - **Dropbox Backup (`rclone`)**: 2-hourly systemd user timer (`dt14-dropbox-mirror.timer`) running `dt14-dropbox-backup` to one-way sync `~/Documents` → `dropbox:dt14-documents` without a local `~/Dropbox` daemon.
+- **Offline Media Backup (`restic`)**: Daily systemd user timer (`dt14-media-backup.timer`) running `dt14-backup --all-media` to back up `~/Documents` to encrypted `restic` repos on `DT14-BACKUP-*` removable media (no `rpm-ostree` or `sudo`).
 
 ## Quick Start
 
@@ -133,6 +134,14 @@ In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup
 - **Live transfer progress:** `~/.local/bin/rclone sync ~/Documents dropbox:dt14-documents -P --exclude ".DS_Store"`
 - **Check remote size:** `~/.local/bin/rclone size dropbox:dt14-documents`
 
+## Offline Media Backup (`restic`)
+
+In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/`, prompts on first run to create `~/.config/restic/password` (`chmod 600`) and mark any attached `DT14-BACKUP-*` drive with `.dt14-backup-target`, and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
+
+Save a copy of your `~/.config/restic/password` passphrase in your password manager, label each target drive `DT14-BACKUP` (11-char exFAT max) or `DT14-BACKUP-SD` / `DT14-BACKUP-A` / `DT14-BACKUP-B` (`ext4`), and run the initial backup when ready (`~/.local/bin/dt14-backup --all-media` or `systemctl --user start --no-block dt14-media-backup.service`).
+
+- **View log / status:** `tail -f ~/.local/share/dt14-backup/backup.log` or `systemctl --user status dt14-media-backup.service`
+
 ## Repository Structure
 
 ```
@@ -157,17 +166,20 @@ In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup
 │   ├── kde/
 │   │   └── user-places.xbel           # Dolphin sidebar bookmarks
 │   ├── systemd/
-│   │   ├── dotfiles-update.service    # User systemd service for updates
+│   │   ├── dotfiles-update.service     # User systemd service for updates
 │   │   ├── dt14-dropbox-mirror.service # Oneshot rclone sync service
-│   │   └── dt14-dropbox-mirror.timer  # 2-hourly Dropbox backup timer
+│   │   ├── dt14-dropbox-mirror.timer   # 2-hourly Dropbox backup timer
+│   │   ├── dt14-media-backup.service   # Oneshot restic media backup service
+│   │   └── dt14-media-backup.timer     # Daily restic media backup timer
 │   └── repos.txt                      # Repositories cloned during dev setup
 ├── scripts/
 │   ├── setup/                         # Modular setup subsystem scripts
 │   │   ├── core.sh                    # Shell profiles, XDG dirs, systemd, Dolphin places & MIME defaults
 │   │   ├── desktop.sh                 # KDE Plasma layout, panel, notifications & natural scrolling
 │   │   ├── apps.sh                    # Application installers (Chrome, VLC, Yakuake, Insync)
-│   │   └── dev.sh                     # Toolchains (jq, gh, uv, rclone, nvm; `--tools` for CLIs only), AI assistants, oc, helm & repos
+│   │   └── dev.sh                     # Toolchains (jq, gh, uv, rclone, restic, nvm; `--tools` for CLIs only), AI assistants, oc, helm & repos
 │   ├── lib.sh                         # Shared helpers: output, install_copy, download guards
+│   ├── dt14-backup.sh                 # Encrypted restic backup of ~/Documents to DT14-BACKUP-* media
 │   ├── dt14-dropbox-backup.sh         # One-way rclone sync of ~/Documents to dropbox:dt14-documents
 │   ├── updown.sh                      # Workstation updater script (installed to ~/.local/bin/updown)
 │   ├── clone-repos.sh                 # Idempotent repository cloner

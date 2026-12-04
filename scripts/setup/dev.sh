@@ -68,6 +68,60 @@ configure_dropbox_rclone() {
     fi
 }
 
+configure_restic_backup() {
+    local restic_bin="$HOME/.local/bin/restic"
+    local pw_dir="$HOME/.config/restic"
+    local pw_file="$pw_dir/password"
+    local reply="" pw1="" pw2=""
+
+    [[ -x "$restic_bin" ]] || return 0
+
+    if [[ ! -f "$pw_file" ]]; then
+        if [[ -t 0 && -t 1 && -z "${CI:-}" ]]; then
+            read -r -p "Create restic backup passphrase at $pw_file now? [y/N] " reply
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+                read -r -s -p "Enter restic passphrase: " pw1; echo
+                read -r -s -p "Confirm restic passphrase: " pw2; echo
+                if [[ -z "$pw1" ]]; then
+                    warn "Empty passphrase — skipped (create $pw_file with chmod 600)"
+                elif [[ "$pw1" != "$pw2" ]]; then
+                    warn "Passphrases did not match — skipped (create $pw_file with chmod 600)"
+                else
+                    mkdir -p "$pw_dir"
+                    chmod 700 "$pw_dir"
+                    install -m 600 /dev/null "$pw_file"
+                    printf '%s\n' "$pw1" > "$pw_file"
+                    success "Created $pw_file (chmod 600) — save a copy in your password manager"
+                fi
+                unset pw1 pw2
+            else
+                info "Skipped restic passphrase (create $pw_file with chmod 600)"
+            fi
+        else
+            warn "restic password file not configured (create $pw_file with chmod 600)"
+        fi
+    fi
+
+    if [[ -t 0 && -t 1 && -z "${CI:-}" ]] && command -v lsblk &>/dev/null; then
+        local lsblk_out dev label mount_point
+        lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null || true)"
+        while IFS=' ' read -r -u 3 dev label; do
+            [[ -n "$dev" && "$label" =~ ^DT14-BACKUP($|-) ]] || continue
+            mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+            if [[ -z "$mount_point" ]] && command -v udisksctl &>/dev/null; then
+                udisksctl mount -b "$dev" --no-user-interaction >/dev/null 2>&1 || true
+                mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+            fi
+            [[ -n "$mount_point" && -d "$mount_point" && ! -f "$mount_point/.dt14-backup-target" ]] || continue
+            read -r -p "Mark $label ($mount_point) as a dt14 backup target? [y/N] " reply
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+                touch "$mount_point/.dt14-backup-target"
+                success "Created $mount_point/.dt14-backup-target"
+            fi
+        done 3<<< "$lsblk_out"
+    fi
+}
+
 # ── Update Helpers & Cleanup ─────────────────────────────────────────────────
 
 install_update_helpers() {
@@ -86,6 +140,11 @@ install_update_helpers() {
     if [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" "$HOME/.local/bin/dt14-dropbox-backup"
         success "Installed dt14-dropbox-backup → $HOME/.local/bin/dt14-dropbox-backup"
+    fi
+
+    if [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
+        install_copy "$DOTFILES_DIR/scripts/dt14-backup.sh" "$HOME/.local/bin/dt14-backup"
+        success "Installed dt14-backup → $HOME/.local/bin/dt14-backup"
     fi
 
     if [[ -L "$HOME/.copilot.md" ]]; then
@@ -117,7 +176,7 @@ asset_name_from_pattern() {
 }
 
 is_archive_asset() {
-    [[ "$1" =~ \.(tar\.gz|tgz|zip)$ ]]
+    [[ "$1" =~ \.(tar\.gz|tgz|zip|bz2)$ ]]
 }
 
 # Final URL after /releases/latest redirect, e.g. .../releases/tag/v2.98.0
@@ -219,6 +278,8 @@ fetch_tarball_bins() {
     tmp_dir="$(mktemp -d "${BIN_DIR}/.tmpdir.XXXXXX")"
     if [[ "$url" == *.zip ]]; then
         tmp_file="$tmp_dir/asset.zip"
+    elif [[ "$url" == *.bz2 ]]; then
+        tmp_file="$tmp_dir/asset.bz2"
     else
         tmp_file="$tmp_dir/asset.tar.gz"
     fi
@@ -232,7 +293,10 @@ fetch_tarball_bins() {
     elif [[ "$url" == *.zip ]] && ! unzip -q -o "$tmp_file" -d "$tmp_dir"; then
         warn "Failed to extract $url"
         rc=1
-    elif [[ "$url" != *.zip ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
+    elif [[ "$url" == *.bz2 ]] && ! bzip2 -dc "$tmp_file" > "$tmp_dir/$1"; then
+        warn "Failed to extract $url"
+        rc=1
+    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
         warn "Failed to extract $url"
         rc=1
     elif ! install_bins_from_dir "$tmp_dir" "$@"; then
@@ -374,6 +438,7 @@ install_cli_tools() {
     tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_linux_amd64.tar.gz"
     tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-x86_64-unknown-linux-gnu.tar.gz" "uv uvx"
     tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-linux-amd64.zip"
+    tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_linux_amd64.bz2"
     tool_job oc             install_oc
     tool_job helm           install_helm
     wait_steps || failed=1
@@ -618,11 +683,18 @@ main() {
     install_update_helpers
     install_native_tools
     configure_dropbox_rclone
+    configure_restic_backup
     if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
         && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
         && command -v systemctl &>/dev/null; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         systemctl --user enable --now dt14-dropbox-mirror.timer >/dev/null 2>&1 || true
+    fi
+    if [[ -x "$HOME/.local/bin/dt14-backup" && -x "$HOME/.local/bin/restic" ]] \
+        && [[ -f "$HOME/.config/systemd/user/dt14-media-backup.timer" ]] \
+        && command -v systemctl &>/dev/null; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
+        systemctl --user enable --now dt14-media-backup.timer >/dev/null 2>&1 || true
     fi
     install_antigravity
     install_cursor
