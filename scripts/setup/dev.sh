@@ -106,7 +106,7 @@ configure_restic_backup() {
         local lsblk_out dev label mount_point
         lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null || true)"
         while IFS=' ' read -r dev label; do
-            [[ -n "$dev" && "$label" =~ ^DT14-BACKUP- ]] || continue
+            [[ -n "$dev" && "$label" =~ ^DT14-BACKUP($|-) ]] || continue
             mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
             if [[ -z "$mount_point" ]] && command -v udisksctl &>/dev/null; then
                 udisksctl mount -b "$dev" --no-user-interaction >/dev/null 2>&1 || true

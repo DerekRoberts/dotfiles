@@ -40,8 +40,8 @@ backup_device() {
     [[ -b "$dev" ]] || { log "ERROR: $dev is not a block device"; return 1; }
 
     label="$(lsblk -no LABEL "$dev" 2>/dev/null || true)"
-    if [[ ! "$label" =~ ^DT14-BACKUP- ]]; then
-        log "ERROR: $dev label '$label' does not match DT14-BACKUP-*"
+    if [[ ! "$label" =~ ^DT14-BACKUP($|-) ]]; then
+        log "ERROR: $dev label '$label' does not match DT14-BACKUP*"
         return 1
     fi
 
@@ -105,9 +105,9 @@ case "${1:-}" in
     --all-media)
         log "all-media run"
         lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null)" || fail "lsblk failed while scanning backup media"
-        mapfile -t devices < <(awk '$2 ~ /^DT14-BACKUP-/ {print $1}' <<< "$lsblk_out")
+        mapfile -t devices < <(awk '$2 ~ /^DT14-BACKUP($|-)/ {print $1}' <<< "$lsblk_out")
         if [[ "${#devices[@]}" -eq 0 ]]; then
-            log "no DT14-BACKUP-* media found, nothing to do"
+            log "no DT14-BACKUP* media found, nothing to do"
             exit 0
         fi
         failed=0
