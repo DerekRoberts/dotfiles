@@ -45,12 +45,12 @@ backup_device() {
         return 1
     fi
 
-    mount_point="$(findmnt -nr -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+    mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
     if [[ -z "$mount_point" ]]; then
         log "mounting $dev ($label) via udisksctl"
         udisksctl mount -b "$dev" --no-user-interaction >> "$LOG_FILE" 2>&1 \
             || { log "ERROR: failed to mount $dev ($label)"; notify "backup to $label failed: mount error"; return 1; }
-        mount_point="$(findmnt -nr -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
+        mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
     fi
 
     if [[ -z "$mount_point" || ! -d "$mount_point" ]]; then
@@ -66,7 +66,7 @@ backup_device() {
     fi
 
     repo="$mount_point/restic-repo"
-    if ! restic -r "$repo" --password-file "$RESTIC_PASSWORD_FILE" cat config >/dev/null 2>&1; then
+    if [[ ! -f "$repo/config" ]]; then
         log "initializing restic repo at $repo"
         restic -r "$repo" --password-file "$RESTIC_PASSWORD_FILE" init >> "$LOG_FILE" 2>&1 \
             || { log "ERROR: restic init failed on $label"; notify "backup to $label failed: restic init"; return 1; }
