@@ -59,7 +59,8 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - Trivial PRs may skip the implementer handoff and be opened directly:
   - Docs/prose only, or verifiable data (a pinned SHA, a version number with the source cited). Single file, small diff (roughly under 20 lines changed).
   - No behaviour change: no code, workflows, scripts, tests, or infra config.
-  - Any repo the maintainer has write access to, including work (bcgov) repos — every PR is reviewed by the maintainer before merge, so the risk is minimal (Dec 5, 2026: the maintainer confirmed work repos are fine).
+  - Anything needing tests, a build, or judgement about behaviour goes to an implementer via an issue.
+  - Any repo the maintainer has write access to, including work (bcgov) repos — every PR is reviewed by the maintainer before merge, so the risk is minimal (Dec 5, 2026: the maintainer confirmed work repos are fine); the existing exclusions still apply (unlisted and archived repos get no work).
   - Only when the maintainer asks for that specific PR or approves it first. No self-started PRs.
   - Verify by reading the branch back and diffing before opening the PR.
   - PR bodies follow the usual rules (problem sentence first, then What changes / What could go wrong / How it was verified).
