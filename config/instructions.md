@@ -61,7 +61,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
   - No behaviour change: no code, workflows, scripts, tests, or infra config.
   - Anything needing tests, a build, or judgement about behaviour goes to an implementer via an issue.
   - Any repo the maintainer has write access to, including work (bcgov) repos — every PR is reviewed by the maintainer before merge, so the risk is minimal (Dec 5, 2026: the maintainer confirmed work repos are fine); the existing exclusions still apply (unlisted and archived repos get no work).
-  - Only when the maintainer asks for that specific PR or approves it first. No self-started PRs.
+  - Only when the maintainer asks for that specific PR or approves it before work begins. No self-started PRs.
   - Verify by reading the branch back and diffing before opening the PR.
   - PR bodies follow the usual rules (problem sentence first, then What changes / What could go wrong / How it was verified).
 
