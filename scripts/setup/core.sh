@@ -71,7 +71,16 @@ wire_bashrc() {
     # Ensure ~/.bash_profile forwards to ~/.bashrc for login shells
     local BASH_PROFILE="$HOME/.bash_profile"
     if [[ ! -f "$BASH_PROFILE" ]] && is_macos; then
-        touch "$BASH_PROFILE"
+        # Preserve whichever lower-priority login file Bash would otherwise run
+        if [[ -f "$HOME/.bash_login" ]]; then
+            # shellcheck disable=SC2016
+            printf 'if [ -f "$HOME/.bash_login" ]; then\n    . "$HOME/.bash_login"\nfi\n' > "$BASH_PROFILE"
+        elif [[ -f "$HOME/.profile" ]]; then
+            # shellcheck disable=SC2016
+            printf 'if [ -f "$HOME/.profile" ]; then\n    . "$HOME/.profile"\nfi\n' > "$BASH_PROFILE"
+        else
+            touch "$BASH_PROFILE"
+        fi
     fi
     if [[ -f "$BASH_PROFILE" ]]; then
         # shellcheck disable=SC2016

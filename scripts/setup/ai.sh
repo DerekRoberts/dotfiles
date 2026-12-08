@@ -163,10 +163,14 @@ install_ai_wiring() {
     # Parse JSONC string-aware (preserving URLs/strings with //), merge settings, and write back formatted JSON
     local tmp_file
     tmp_file="$(mktemp "${CURSOR_SETTINGS%/*}/settings.XXXXXX")"
+    local manage_cursor_updates="0"
+    if is_linux; then
+        manage_cursor_updates="1"
+    fi
     if python3 -c '
 import json, re, sys
 
-settings_path, out_path = sys.argv[1], sys.argv[2]
+settings_path, out_path, manage_updates = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
 try:
     with open(settings_path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -182,13 +186,14 @@ data = json.loads(text) if text.strip() else {}
 data.update({
     "git.defaultCloneDirectory": "~/Repos",
     "files.dialog.defaultPath": "~/Repos",
-    "update.mode": "none"
 })
+if manage_updates:
+    data["update.mode"] = "none"
 
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=4)
     f.write("\n")
-' "$CURSOR_SETTINGS" "$tmp_file"; then
+' "$CURSOR_SETTINGS" "$tmp_file" "$manage_cursor_updates"; then
         mv -f "$tmp_file" "$CURSOR_SETTINGS"
         success "Cursor default project paths and update settings configured"
     else
