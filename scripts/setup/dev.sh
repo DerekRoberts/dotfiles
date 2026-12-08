@@ -127,7 +127,7 @@ configure_restic_backup() {
 install_update_helpers() {
     section "Developer Utilities & Maintenance Helpers"
 
-    if [[ -f "$DOTFILES_DIR/scripts/update-antigravity.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/update-antigravity.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/update-antigravity.sh" "$HOME/.local/bin/update-antigravity"
         success "Installed update-antigravity → $HOME/.local/bin/update-antigravity"
     fi
@@ -137,12 +137,12 @@ install_update_helpers() {
         success "Installed pr-ready-check → $HOME/.local/bin/pr-ready-check"
     fi
 
-    if [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" "$HOME/.local/bin/dt14-dropbox-backup"
         success "Installed dt14-dropbox-backup → $HOME/.local/bin/dt14-dropbox-backup"
     fi
 
-    if [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/dt14-backup.sh" "$HOME/.local/bin/dt14-backup"
         success "Installed dt14-backup → $HOME/.local/bin/dt14-backup"
     fi
@@ -176,7 +176,7 @@ asset_name_from_pattern() {
 }
 
 is_archive_asset() {
-    [[ "$1" =~ \.(tar\.gz|tgz|zip|bz2)$ ]]
+    [[ "$1" =~ \.(tar\.gz|tgz|tar\.xz|txz|zip|bz2)$ ]]
 }
 
 # Final URL after /releases/latest redirect, e.g. .../releases/tag/v2.98.0
@@ -280,6 +280,8 @@ fetch_tarball_bins() {
         tmp_file="$tmp_dir/asset.zip"
     elif [[ "$url" == *.bz2 ]]; then
         tmp_file="$tmp_dir/asset.bz2"
+    elif [[ "$url" == *.tar.xz || "$url" == *.txz ]]; then
+        tmp_file="$tmp_dir/asset.tar.xz"
     else
         tmp_file="$tmp_dir/asset.tar.gz"
     fi
@@ -296,7 +298,7 @@ fetch_tarball_bins() {
     elif [[ "$url" == *.bz2 ]] && ! bzip2 -dc "$tmp_file" > "$tmp_dir/$1"; then
         warn "Failed to extract $url"
         rc=1
-    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
+    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
         warn "Failed to extract $url"
         rc=1
     elif ! install_bins_from_dir "$tmp_dir" "$@"; then
@@ -334,7 +336,21 @@ fetch_raw_bin() {
 OC_MIRROR="https://mirror.openshift.com/pub/openshift-v4/clients/ocp"
 
 install_oc() {
-    local asset="openshift-client-linux.tar.gz"
+    local asset arch
+    arch="$(arch_name)"
+    if is_macos; then
+        if [[ "$arch" == "arm64" ]]; then
+            asset="openshift-client-mac-arm64.tar.gz"
+        else
+            asset="openshift-client-mac.tar.gz"
+        fi
+    else
+        if [[ "$arch" == "arm64" ]]; then
+            asset="openshift-client-linux-arm64.tar.gz"
+        else
+            asset="openshift-client-linux.tar.gz"
+        fi
+    fi
     local target="${OC_VERSION:-latest}"
     if [[ "$target" == "latest" ]]; then
         # Fetch into a variable rather than piping: an awk that exits on the
@@ -391,7 +407,12 @@ install_helm() {
         return 0
     fi
 
-    local asset="helm-${target}-linux-amd64.tar.gz"
+    local os_slug="linux" arch
+    arch="$(arch_name)"
+    if is_macos; then
+        os_slug="darwin"
+    fi
+    local asset="helm-${target}-${os_slug}-${arch}.tar.gz"
     local sums EXPECTED_SHA256
     sums="$(curl "${GH_CURL_META[@]}" "$HELM_MIRROR/${asset}.sha256sum")" || sums=""
     EXPECTED_SHA256="$(awk -v a="$asset" '$2 == a {print $1; exit}' <<< "$sums")"
@@ -429,16 +450,35 @@ install_cli_tools() {
 
     # One background job per tool: each looks up its own release and writes
     # only its own binaries, stamp and mktemp dir, so they can run at once.
-    local failed=0
-    tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
-    tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_linux_amd64.tar.gz"
-    tool_job gitleaks       fetch_gh_release "gitleaks"       "gitleaks/gitleaks"   "gitleaks_{ver}_linux_x64.tar.gz"
-    tool_job docker-compose fetch_gh_release "docker-compose" "docker/compose"      "docker-compose-linux-x86_64"
-    tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.linux.x86_64.tar.gz"
-    tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_linux_amd64.tar.gz"
-    tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-x86_64-unknown-linux-gnu.tar.gz" "uv uvx"
-    tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-linux-amd64.zip"
-    tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_linux_amd64.bz2"
+    local arch failed=0
+    arch="$(arch_name)"
+    if is_macos; then
+        local uv_arch="aarch64" sc_arch="aarch64" gl_arch="arm64"
+        if [[ "$arch" != "arm64" ]]; then
+            uv_arch="x86_64"
+            sc_arch="x86_64"
+            gl_arch="x64"
+        fi
+        tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-macos-${arch}"
+        tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_macOS_${arch}.zip"
+        tool_job gitleaks       fetch_gh_release "gitleaks"       "gitleaks/gitleaks"   "gitleaks_{ver}_darwin_${gl_arch}.tar.gz"
+        tool_job docker-compose fetch_gh_release "docker-compose" "docker/compose"      "docker-compose-darwin-${uv_arch}"
+        tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.xz"
+        tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_darwin_${arch}.tar.gz"
+        tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-${uv_arch}-apple-darwin.tar.gz" "uv uvx"
+        tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-osx-${arch}.zip"
+        tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_darwin_${arch}.bz2"
+    else
+        tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
+        tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_linux_amd64.tar.gz"
+        tool_job gitleaks       fetch_gh_release "gitleaks"       "gitleaks/gitleaks"   "gitleaks_{ver}_linux_x64.tar.gz"
+        tool_job docker-compose fetch_gh_release "docker-compose" "docker/compose"      "docker-compose-linux-x86_64"
+        tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.linux.x86_64.tar.gz"
+        tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_linux_amd64.tar.gz"
+        tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-x86_64-unknown-linux-gnu.tar.gz" "uv uvx"
+        tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-linux-amd64.zip"
+        tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_linux_amd64.bz2"
+    fi
     tool_job oc             install_oc
     tool_job helm           install_helm
     wait_steps || failed=1
@@ -696,9 +736,13 @@ main() {
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         systemctl --user enable --now dt14-media-backup.timer >/dev/null 2>&1 || true
     fi
-    install_antigravity
-    install_cursor
-    install_grok_bot
+    if is_linux; then
+        install_antigravity
+        install_cursor
+        install_grok_bot
+    else
+        info "Skipping Linux desktop app installers (Antigravity, Cursor, Grok Bot) on macOS"
+    fi
     install_repos
     install_ai
     rebuild_ksycoca

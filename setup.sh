@@ -79,21 +79,27 @@ case "${1:-}" in
         ;;
 esac
 
-echo "=== Bootstrapping Dotfiles (Fedora Kinoite) ==="
-
 # shellcheck source=scripts/lib.sh
 . "$DOTFILES_DIR/scripts/lib.sh"
+
+if is_macos; then
+    echo "=== Bootstrapping Dotfiles (macOS) ==="
+else
+    echo "=== Bootstrapping Dotfiles (Fedora Kinoite) ==="
+fi
 
 # Layering Insync and initial firewall hardening are the only privileged steps.
 # Check both upfront so sudo is prompted at most once per run.
 INSYNC_NEEDS_REBOOT=0
 SUDO_REASONS=()
-if ! insync_is_live; then
-    SUDO_REASONS+=("layer Insync via rpm-ostree (available after reboot)")
-    INSYNC_NEEDS_REBOOT=1
-fi
-if firewall_needs_hardening; then
-    SUDO_REASONS+=("set default firewalld zone to public (with kdeconnect, without ssh)")
+if is_linux; then
+    if ! insync_is_live; then
+        SUDO_REASONS+=("layer Insync via rpm-ostree (available after reboot)")
+        INSYNC_NEEDS_REBOOT=1
+    fi
+    if firewall_needs_hardening; then
+        SUDO_REASONS+=("set default firewalld zone to public (with kdeconnect, without ssh)")
+    fi
 fi
 if [[ "${#SUDO_REASONS[@]}" -gt 0 ]]; then
     echo "Prompting for sudo to:"
@@ -107,10 +113,18 @@ export DOTFILES_DEFER_REBOOT_PROMPT=1
 bash "$DOTFILES_DIR/scripts/setup/core.sh" "--$PROFILE"
 
 # 2. Desktop layout, system tray, natural scrolling & notifications
-bash "$DOTFILES_DIR/scripts/setup/desktop.sh" "--$PROFILE"
+if is_linux; then
+    bash "$DOTFILES_DIR/scripts/setup/desktop.sh" "--$PROFILE"
+else
+    info "Skipping KDE desktop configuration on macOS"
+fi
 
 # 3. Application installers
-bash "$DOTFILES_DIR/scripts/setup/apps.sh" "--$PROFILE"
+if is_linux; then
+    bash "$DOTFILES_DIR/scripts/setup/apps.sh" "--$PROFILE"
+else
+    info "Skipping Flatpak/rpm-ostree app installers on macOS"
+fi
 
 # 4. Developer toolchains, AI assistants & repositories
 if [[ "$PROFILE" == "dev" ]]; then
@@ -131,7 +145,7 @@ fi
 echo ""
 echo "✅ Setup complete!"
 echo "   Run: source ~/.bashrc   (or restart terminal)"
-if [[ -f "$DOTFILES_DIR/scripts/tpm-enroll.sh" ]]; then
+if is_linux && [[ -f "$DOTFILES_DIR/scripts/tpm-enroll.sh" ]]; then
     echo "   Optional: To enable TPM 2.0 LUKS auto-unlock, run:"
     echo "             $DOTFILES_DIR/scripts/tpm-enroll.sh"
 fi
