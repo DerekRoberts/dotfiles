@@ -35,17 +35,18 @@ print_skip() {
 }
 
 # Helper function to read user input safely (handles piped installation correctly)
-# shellcheck disable=SC2034
 read_input() {
   local prompt="$1"
-  local -n ref="$2"
+  local _var="$2"
+  local _val=""
   if [ -t 0 ]; then
-    read -r -p "$prompt" ref || true
+    read -r -p "$prompt" _val || true
   elif [ -c /dev/tty ] && { true </dev/tty; } 2>/dev/null; then
-    read -r -p "$prompt" ref < /dev/tty || true
+    read -r -p "$prompt" _val < /dev/tty || true
   else
-    read -r -p "$prompt" ref < /dev/null || true
+    read -r -p "$prompt" _val < /dev/null || true
   fi
+  printf -v "$_var" '%s' "$_val"
 }
 
 # Function to set git config only if not already set

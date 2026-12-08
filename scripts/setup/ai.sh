@@ -91,7 +91,7 @@ install_ai_wiring() {
             local target_dir="$HOME/.agents/skills/$skill_name"
             local tmp_dir
             tmp_dir="$(mktemp -d "$HOME/.agents/skills/.${skill_name}.XXXXXX")"
-            if cp -aT "$skill_dir" "$tmp_dir"; then
+            if cp -a "$skill_dir/." "$tmp_dir"; then
                 local backup_dir="${tmp_dir}.old"
                 if [[ -e "$target_dir" || -L "$target_dir" ]]; then
                     mv "$target_dir" "$backup_dir"
@@ -141,6 +141,9 @@ install_ai_wiring() {
 
     # Global Cursor instructions: user-scoped local plugin only (not per-checkout).
     local CURSOR_USER_DIR="$HOME/.config/Cursor/User"
+    if is_macos; then
+        CURSOR_USER_DIR="$HOME/Library/Application Support/Cursor/User"
+    fi
     if [[ -f "$INSTRUCTIONS_FILE" ]]; then
         info "Configuring Cursor instructions..."
         install_cursor_global_instructions "$INSTRUCTIONS_FILE"

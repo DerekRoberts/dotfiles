@@ -75,9 +75,11 @@ ensure_ssh_key() {
     echo "══════════════════════════════════════════════════════════"
     echo ""
 
-    # Open browser non-blocking (best-effort on Kinoite/KDE)
+    # Open browser non-blocking (best-effort)
     if command -v xdg-open &>/dev/null; then
         xdg-open "https://github.com/settings/keys" &>/dev/null &
+    elif command -v open &>/dev/null; then
+        open "https://github.com/settings/keys" &>/dev/null &
     fi
 
     echo "Press Enter once you have added the key to GitHub..."

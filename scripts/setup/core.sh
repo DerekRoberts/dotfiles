@@ -34,6 +34,10 @@ wire_bashrc() {
         success "Installed $installed_bashrc"
     fi
 
+    if [[ ! -f "$BASHRC" ]]; then
+        touch "$BASHRC"
+    fi
+
     if [[ -f "$BASHRC" && -f "$installed_bashrc" ]]; then
         info "Updating ~/.bashrc sourcing..."
         # Keep the pre-dotfiles original only. Re-running must not accumulate
@@ -42,16 +46,22 @@ wire_bashrc() {
             cp "$BASHRC" "$BASHRC.orig"
         fi
 
-        local tmp_bashrc
+        local tmp_bashrc tmp_next
         tmp_bashrc="$(mktemp "${BASHRC%/*}/.bashrc.XXXXXX")"
         cp "$BASHRC" "$tmp_bashrc"
 
-        # Filter broken Fedora gnupg2 profile.d tty warning during /etc/bashrc sourcing in flatpak/subshells
-        sed -i -e '/tty: ttyname error/! s|\. /etc/bashrc|. /etc/bashrc 2> >(grep -v '"'"'tty: ttyname error'"'"' >\&2)|' "$tmp_bashrc"
-        
+        if is_linux; then
+            # Filter broken Fedora gnupg2 profile.d tty warning during /etc/bashrc sourcing in flatpak/subshells
+            tmp_next="$(mktemp "${BASHRC%/*}/.bashrc.XXXXXX")"
+            sed -e '/tty: ttyname error/! s|\. /etc/bashrc|. /etc/bashrc 2> >(grep -v '"'"'tty: ttyname error'"'"' >\&2)|' "$tmp_bashrc" > "$tmp_next"
+            mv -f "$tmp_next" "$tmp_bashrc"
+        fi
+
         # Drop our own loader before re-appending it
-        sed -i '/^# Source personal dotfiles configuration$/,/^fi$/d' "$tmp_bashrc"
-        
+        tmp_next="$(mktemp "${BASHRC%/*}/.bashrc.XXXXXX")"
+        sed '/^# Source personal dotfiles configuration$/,/^fi$/d' "$tmp_bashrc" > "$tmp_next"
+        mv -f "$tmp_next" "$tmp_bashrc"
+
         printf '\n# Source personal dotfiles configuration\nif [ -f "%s" ]; then\n    . "%s"\nfi\n' "$installed_bashrc" "$installed_bashrc" >> "$tmp_bashrc"
         chmod 644 "$tmp_bashrc"
         mv -f "$tmp_bashrc" "$BASHRC"
@@ -60,6 +70,9 @@ wire_bashrc() {
 
     # Ensure ~/.bash_profile forwards to ~/.bashrc for login shells
     local BASH_PROFILE="$HOME/.bash_profile"
+    if [[ ! -f "$BASH_PROFILE" ]] && is_macos; then
+        touch "$BASH_PROFILE"
+    fi
     if [[ -f "$BASH_PROFILE" ]]; then
         # shellcheck disable=SC2016
         if ! grep -q '\. ~/.bashrc' "$BASH_PROFILE" && \
@@ -94,7 +107,7 @@ install_maintenance_tools() {
         success "Installed gh wrapper (drops GITHUB_TOKEN) → $HOME/.local/share/dotfiles/bin/gh"
     fi
 
-    if [[ -d "$DOTFILES_DIR/config/systemd" ]]; then
+    if is_linux && [[ -d "$DOTFILES_DIR/config/systemd" ]]; then
         info "Configuring systemd user services..."
         local SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
         mkdir -p "$SYSTEMD_USER_DIR"
@@ -313,8 +326,10 @@ main() {
     echo "=== Configuring Core System & Shell ($PROFILE profile) ==="
     wire_bashrc
     install_maintenance_tools
-    configure_user_dirs "$PROFILE"
-    configure_mime_defaults
+    if is_linux; then
+        configure_user_dirs "$PROFILE"
+        configure_mime_defaults
+    fi
     harden_security
     success "Core configuration complete"
 }

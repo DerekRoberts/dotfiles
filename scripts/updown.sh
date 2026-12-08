@@ -273,18 +273,22 @@ bg_step() {
 
 # rpm-ostree first and alone: it is the slowest step and the only system-level
 # transaction, so nothing else competes with it.
-timed_step rpm-ostree step_rpm_ostree
+if is_linux; then
+    timed_step rpm-ostree step_rpm_ostree
+fi
 
 # Everything below is independent: each step writes only its own files, and no
 # two share a package manager (flatpak --user and --system use separate
 # installations).
 info "Running update steps in parallel..."
 PARALLEL_START="$(date +%s)"
-bg_step flatpak-user   step_flatpak_user
-bg_step flatpak-system step_flatpak_system
-bg_step antigravity    step_antigravity
-bg_step cursor         step_cursor
-bg_step grok           step_grok
+if is_linux; then
+    bg_step flatpak-user   step_flatpak_user
+    bg_step flatpak-system step_flatpak_system
+    bg_step antigravity    step_antigravity
+    bg_step cursor         step_cursor
+    bg_step grok           step_grok
+fi
 bg_step tools          step_tools
 if ! wait_steps; then
     warn "One or more update steps failed"
@@ -293,7 +297,9 @@ fi
 info "⏱ parallel steps: $(( $(date +%s) - PARALLEL_START ))s"
 
 # After everything, so it relabels whatever the steps installed.
-timed_step restorecon step_restorecon
+if is_linux; then
+    timed_step restorecon step_restorecon
+fi
 
 # ── 9. Shutdown ──────────────────────────────────────────────────────────────
 
@@ -309,5 +315,9 @@ close_log
 
 if [[ "$SHUTDOWN" -eq 1 ]]; then
     sleep 3
-    systemctl poweroff
+    if is_macos; then
+        sudo shutdown -h now
+    else
+        systemctl poweroff
+    fi
 fi
