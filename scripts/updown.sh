@@ -84,14 +84,19 @@ open_log() {
     rotate_logs "$UPDOWN_LOG" 5 2>/dev/null || true
     : > "$UPDOWN_LOG" 2>/dev/null || return 1
     # One writer stamps lines into the file. Console stdout and stderr each
-    # go through their own tee, so the console stays as it was. tee -p keeps
-    # writing to the console if the log side goes away.
-    exec {CONSOLE_OUT}>&1 {CONSOLE_ERR}>&2
-    exec {LOG_FD}> >(set +e; stamp_lines >> "$UPDOWN_LOG" 2>/dev/null; cat > /dev/null)
+    # go through their own tee, so the console stays as it was. tee -p (GNU)
+    # keeps writing to the console if the log side goes away; BSD tee lacks -p.
+    local -a tee_cmd=(tee)
+    if tee -p </dev/null >/dev/null 2>&1; then
+        tee_cmd+=(-p)
+    fi
+    exec 3>&1 4>&2
+    exec 5> >(set +e; stamp_lines >> "$UPDOWN_LOG" 2>/dev/null; cat > /dev/null)
     LOG_PIDS+=("$!")
-    exec > >(tee -p "/dev/fd/$LOG_FD" 2>/dev/null)
+    LOG_FD=5
+    exec > >("${tee_cmd[@]}" /dev/fd/5 2>/dev/null)
     LOG_PIDS+=("$!")
-    exec 2> >(tee -p "/dev/fd/$LOG_FD" 1>&"$CONSOLE_ERR" 2>/dev/null)
+    exec 2> >("${tee_cmd[@]}" /dev/fd/5 1>&4 2>/dev/null)
     LOG_PIDS+=("$!")
 }
 
@@ -100,8 +105,8 @@ open_log() {
 close_log() {
     local pid i
     [[ -n "$LOG_FD" ]] || return 0
-    exec 1>&"$CONSOLE_OUT" 2>&"$CONSOLE_ERR"
-    exec {LOG_FD}>&-
+    exec 1>&3 2>&4
+    exec 3>&- 4>&- 5>&-
     LOG_FD=""
     for pid in "${LOG_PIDS[@]}"; do
         # Bounded wait: a stuck writer must not hold up shutdown.

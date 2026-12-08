@@ -127,7 +127,7 @@ configure_restic_backup() {
 install_update_helpers() {
     section "Developer Utilities & Maintenance Helpers"
 
-    if [[ -f "$DOTFILES_DIR/scripts/update-antigravity.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/update-antigravity.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/update-antigravity.sh" "$HOME/.local/bin/update-antigravity"
         success "Installed update-antigravity → $HOME/.local/bin/update-antigravity"
     fi
@@ -137,12 +137,12 @@ install_update_helpers() {
         success "Installed pr-ready-check → $HOME/.local/bin/pr-ready-check"
     fi
 
-    if [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/dt14-dropbox-backup.sh" "$HOME/.local/bin/dt14-dropbox-backup"
         success "Installed dt14-dropbox-backup → $HOME/.local/bin/dt14-dropbox-backup"
     fi
 
-    if [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
+    if is_linux && [[ -f "$DOTFILES_DIR/scripts/dt14-backup.sh" ]]; then
         install_copy "$DOTFILES_DIR/scripts/dt14-backup.sh" "$HOME/.local/bin/dt14-backup"
         success "Installed dt14-backup → $HOME/.local/bin/dt14-backup"
     fi
@@ -280,6 +280,8 @@ fetch_tarball_bins() {
         tmp_file="$tmp_dir/asset.zip"
     elif [[ "$url" == *.bz2 ]]; then
         tmp_file="$tmp_dir/asset.bz2"
+    elif [[ "$url" == *.tar.xz || "$url" == *.txz ]]; then
+        tmp_file="$tmp_dir/asset.tar.xz"
     else
         tmp_file="$tmp_dir/asset.tar.gz"
     fi
