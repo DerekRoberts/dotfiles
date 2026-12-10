@@ -1,6 +1,6 @@
 ---
 name: ci-standards
-description: 'CI and GitHub Actions authoring rules: SHA pins, workflow lockfiles, minimum permissions, secret mapping for reusable workflows, diff-triggers gating, results gate names, SARIF uploads, and required checks. Use before creating or editing GitHub Actions workflows, action.yml files, action pins, required checks or code-scanning uploads.'
+description: 'CI and GitHub Actions authoring rules: SHA pins, workflow lockfiles, minimum permissions, secret mapping for reusable workflows, diff-triggers gating, results gate names, SARIF uploads, required checks, and assessment scoring. Use before creating or editing GitHub Actions workflows, action.yml files, action pins, required checks or code-scanning uploads, or scoring a DevOps assessment.'
 ---
 
 > This file lives in `DerekRoberts/dotfiles` at `config/skills/ci-standards/`. `scripts/setup/ai.sh` copies every directory under `config/skills/` into `~/.agents/skills/`. Moved out of the always-loaded `config/instructions.md` (Project Standards), which points here.
@@ -29,3 +29,17 @@ description: 'CI and GitHub Actions authoring rules: SHA pins, workflow lockfile
 - Never retry a whole test suite silently: cap whole-suite retries at 2 and log each attempt. A passing run after several failed attempts hides flakiness — retries must be visible, not silent.
 - Merge/deploy workflows (`merge.yml`): Gate `on.push.branches: [main]` with explicit deployable `paths:` (app code, charts, deployer workflow) so non-code pushes (docs, CI edits, repo metadata) do not trigger builds or deployments.
 - Required checks and the PR requirement are separate controls: required checks must pass before anyone can change a protected branch, including by direct push — they are not bypassed merely because the writer skips a PR. Main must still require pull requests, and the results-gate checks (`Analysis Results`, `PR Results`, `Validate Results`) must be required checks on those PRs, because the PR requirement is what forces changes through a PR; a gate that isn't required is advisory only. Required approval count is a separate control from the PR requirement: a ruleset can require a PR while requiring zero approvals, so a PR can merge with no review at all — assess the approval count separately and never treat a PR requirement alone as evidence that review is enforced. Bypass permissions are another separate concern and can skip both. This is a critical (blocking) finding: a repo with no PR requirement on main fails the assessment regardless of how good its workflows are, because changes can land with no review at all — the gap is unreviewed changes, not bypassed gates.
+
+## Scoring (DevOps assessments)
+
+Score only what the repo's own team controls, out of 100. Template/systemic debt is counted separately, not scored — it is inherited, and fixing it once upstream fixes every derived repo.
+
+- Branch protection — 30: PR requirement 15, required status checks 10, at least one approving review 5. A missing PR requirement is Critical (blocking): the repo fails regardless of workflow quality, because changes can land with no review at all.
+- CI health — 25: main green 12, merge/release/scheduled healthy 7, no active breaks 6.
+- Security — 25: Dependabot 12, code scanning 9, secret scanning 4.
+- Repo-controlled standards — 10: Sonar keys per component 3, retry cap 2, results gate actually checks `needs.*.result` 3, results gates standard/working 2.
+- Hygiene — 10: Renovate backlog 6, pin freshness 2, open PR health 2.
+
+Bands: 90+ Excellent, 70–89 Good, 50–69 Needs work, 30–49 Poor, below 30 Fail (Critical).
+
+Template debt (list alongside the score, do not deduct): floating tags, SARIF attribution, Trivy gating, backend-tests gating, `paths-ignore`, missing notifier, stale-job permissions — anything confirmed across all template-derived repos.
