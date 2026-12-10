@@ -308,14 +308,27 @@ insync_is_live() {
     type -p insync >/dev/null 2>&1
 }
 
-# Base-image Firefox RPM still present and not already staged for removal?
-# Only true on rpm-ostree systems where `firefox` is installed and not yet in
-# a pending deployment's RemovedBasePackages.
+# True when base-image `firefox` is still present on this boot and already staged
+# for removal in the next-boot deployment (`.deployments[0]`).
+firefox_removal_staged() {
+    command -v rpm-ostree >/dev/null 2>&1 || return 1
+    rpm -q firefox >/dev/null 2>&1 || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    rpm-ostree status --json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin).get("deployments", [])
+    sys.exit(0 if d and "firefox" in d[0].get("requested-base-removals", []) else 1)
+except Exception:
+    sys.exit(1)
+' 2>/dev/null
+}
+
+# Base-image Firefox RPM still present and not yet staged for removal?
 base_firefox_is_present() {
     command -v rpm-ostree >/dev/null 2>&1 || return 1
     rpm -q firefox >/dev/null 2>&1 || return 1
-    ! grep -qE '^[[:space:]]*RemovedBasePackages:.*[[:space:]]firefox([[:space:]]|$)' \
-        < <(rpm-ostree status 2>/dev/null || true)
+    ! firefox_removal_staged
 }
 
 # ── Firewall ─────────────────────────────────────────────────────────────────

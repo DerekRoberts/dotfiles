@@ -95,6 +95,8 @@ fi
 if base_firefox_is_present; then
     SUDO_REASONS+=("remove base Firefox RPM via rpm-ostree (effective after reboot)")
     OSTREE_NEEDS_REBOOT=1
+elif firefox_removal_staged; then
+    OSTREE_NEEDS_REBOOT=1
 fi
 if firewall_needs_hardening; then
     SUDO_REASONS+=("set default firewalld zone to public (with kdeconnect, without ssh)")
