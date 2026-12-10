@@ -18,7 +18,7 @@ DOTFILES_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # ── Flathub Remote ───────────────────────────────────────────────────────────
 
 ensure_flathub() {
-    if ! flatpak remote-list --user 2>/dev/null | grep -q "flathub"; then
+    if ! grep -Fxq "flathub" < <(flatpak remote-list --user --columns=name 2>/dev/null || true); then
         info "Adding Flathub remote..."
         flatpak remote-add --user --if-not-exists flathub \
             https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -27,16 +27,25 @@ ensure_flathub() {
 
 # ── Flatpak Applications ─────────────────────────────────────────────────────
 
-install_chrome() {
-    section "Google Chrome"
-    if flatpak list --user 2>/dev/null | grep -q "com.google.Chrome"; then
-        success "Chrome already installed (Flatpak)"
+install_flatpak_app() {
+    local app_id="$1" label="$2"
+    section "$label"
+    if grep -Fxq "${app_id}"$'\t'"flathub" < <(flatpak list --user --columns=application,origin 2>/dev/null || true); then
+        success "$label already installed (Flathub)"
     else
+        if grep -Fxq "$app_id" < <(flatpak list --user --columns=application 2>/dev/null || true); then
+            info "Replacing non-Flathub $label with Flathub..."
+            flatpak uninstall --user -y "$app_id"
+        fi
         ensure_flathub
-        info "Installing Chrome via Flatpak..."
-        flatpak install --user -y flathub com.google.Chrome
-        success "Chrome installed"
+        info "Installing $label via Flatpak..."
+        flatpak install --user -y flathub "$app_id"
+        success "$label installed"
     fi
+}
+
+install_chrome() {
+    install_flatpak_app "com.google.Chrome" "Google Chrome"
 
     info "Configuring Chrome autostart..."
     local AUTOSTART_DIR="$HOME/.config/autostart"
@@ -52,27 +61,19 @@ DESKTOP
 }
 
 install_vlc() {
-    section "VLC Media Player"
-    if flatpak list --user 2>/dev/null | grep -q "org.videolan.VLC"; then
-        success "VLC already installed (Flatpak)"
-    else
-        ensure_flathub
-        info "Installing VLC via Flatpak..."
-        flatpak install --user -y flathub org.videolan.VLC
-        success "VLC installed"
-    fi
+    install_flatpak_app "org.videolan.VLC" "VLC Media Player"
+}
+
+install_firefox() {
+    install_flatpak_app "org.mozilla.firefox" "Mozilla Firefox"
+}
+
+install_gwenview() {
+    install_flatpak_app "org.kde.gwenview" "Gwenview"
 }
 
 install_signal() {
-    section "Signal"
-    if flatpak list --user 2>/dev/null | grep -q "org.signal.Signal"; then
-        success "Signal already installed (Flatpak)"
-    else
-        ensure_flathub
-        info "Installing Signal via Flatpak..."
-        flatpak install --user -y flathub org.signal.Signal
-        success "Signal installed"
-    fi
+    install_flatpak_app "org.signal.Signal" "Signal"
 
     # Avoid SafeStorageBackendChangeError: Signal cannot migrate existing profiles across backends.
     # Only configure kwallet6 override when no profile backend exists or it is already kwallet6.
@@ -96,16 +97,7 @@ install_signal() {
 }
 
 install_yakuake() {
-    section "Yakuake (Drop-down Terminal)"
-
-    if flatpak list --user 2>/dev/null | grep -q "org.kde.yakuake"; then
-        success "Yakuake already installed (Flatpak)"
-    else
-        ensure_flathub
-        info "Installing Yakuake via Flatpak..."
-        flatpak install --user -y flathub org.kde.yakuake
-        success "Yakuake installed"
-    fi
+    install_flatpak_app "org.kde.yakuake" "Yakuake (Drop-down Terminal)"
 
     info "Configuring Yakuake autostart..."
     local AUTOSTART_DIR="$HOME/.config/autostart"
@@ -188,6 +180,22 @@ install_insync() {
     sudo rpm-ostree install insync || warn "Failed to layer Insync"
 }
 
+remove_base_firefox() {
+    if ! base_firefox_is_present; then
+        return 0
+    fi
+    section "Base Firefox"
+    local pkgs=(firefox)
+    if rpm -q firefox-langpacks >/dev/null 2>&1; then
+        pkgs+=(firefox-langpacks)
+    fi
+    info "Removing base Firefox RPM(s) via rpm-ostree (will prompt for sudo)..."
+    sudo rpm-ostree override remove "${pkgs[@]}" || {
+        warn "Failed to override-remove base Firefox"
+        return 1
+    }
+}
+
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 usage() {
@@ -196,8 +204,8 @@ Usage:
   scripts/setup/apps.sh [OPTIONS]
 
 Options:
-  --dev, --all   Install full application suite: Chrome, VLC, Signal, Yakuake, Insync (default)
-  --desktop      Install minimal desktop apps: Chrome, VLC, Signal, Insync
+  --dev, --all   Install full application suite: Chrome, Firefox, Gwenview, VLC, Signal, Yakuake, Insync (default)
+  --desktop      Install minimal desktop apps: Chrome, Firefox, Gwenview, VLC, Signal, Insync
   --help, -h     Show this help
 EOF
 }
@@ -222,26 +230,29 @@ main() {
             ;;
     esac
 
-    # Insync is the only step that needs root. If it isn't a command on this
-    # boot, cache sudo, layer it, and offer a reboot (unless setup.sh will).
-    local insync_needs_reboot=0
-    if ! insync_is_live; then
+    # Insync layering and base Firefox removal are the only steps that need root.
+    # Cache sudo once upfront and offer a reboot afterward (unless setup.sh will).
+    local ostree_needs_reboot=0
+    if ! insync_is_live || base_firefox_is_present; then
         sudo -v
-        insync_needs_reboot=1
+        ostree_needs_reboot=1
     fi
 
     echo "=== Installing Applications ($PROFILE profile) ==="
     install_chrome
+    install_firefox
+    install_gwenview
     install_vlc
     install_signal
     if [[ "$PROFILE" == "dev" ]]; then
         install_yakuake
     fi
     install_insync
+    remove_base_firefox
     rebuild_ksycoca
     success "Application installation complete"
-    if [[ "$insync_needs_reboot" -eq 1 && -z "${DOTFILES_DEFER_REBOOT_PROMPT:-}" ]]; then
-        prompt_reboot_for_insync
+    if [[ "$ostree_needs_reboot" -eq 1 && -z "${DOTFILES_DEFER_REBOOT_PROMPT:-}" ]]; then
+        prompt_reboot_for_ostree
     fi
 }
 

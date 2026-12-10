@@ -308,6 +308,12 @@ insync_is_live() {
     type -p insync >/dev/null 2>&1
 }
 
+# Base-image Firefox RPM still present on this boot? Only true on rpm-ostree
+# systems where `firefox` has not yet been override-removed.
+base_firefox_is_present() {
+    command -v rpm-ostree >/dev/null 2>&1 && rpm -q firefox >/dev/null 2>&1
+}
+
 # ── Firewall ─────────────────────────────────────────────────────────────────
 
 # True when an SSH service or socket-activated listener is active.
@@ -336,11 +342,11 @@ firewall_needs_hardening() {
     return 1
 }
 
-# Layered packages are not on PATH until reboot. Ask when stdin is a TTY;
-# otherwise print the reminder (curl|bash / CI must not block on `read`).
-prompt_reboot_for_insync() {
+# Staged rpm-ostree changes do not take effect until reboot. Ask when stdin is
+# a TTY; otherwise print the reminder (curl|bash / CI must not block on `read`).
+prompt_reboot_for_ostree() {
     echo ""
-    echo "Insync was layered and will be available after reboot."
+    echo "rpm-ostree changes were staged and will take effect after reboot."
     if [[ ! -t 0 ]]; then
         echo "Reboot when ready."
         return 0

@@ -84,13 +84,17 @@ echo "=== Bootstrapping Dotfiles (Fedora Kinoite) ==="
 # shellcheck source=scripts/lib.sh
 . "$DOTFILES_DIR/scripts/lib.sh"
 
-# Layering Insync and initial firewall hardening are the only privileged steps.
-# Check both upfront so sudo is prompted at most once per run.
-INSYNC_NEEDS_REBOOT=0
+# Layering Insync, removing base Firefox, and initial firewall hardening are the
+# only privileged steps. Check all upfront so sudo is prompted at most once.
+OSTREE_NEEDS_REBOOT=0
 SUDO_REASONS=()
 if ! insync_is_live; then
     SUDO_REASONS+=("layer Insync via rpm-ostree (available after reboot)")
-    INSYNC_NEEDS_REBOOT=1
+    OSTREE_NEEDS_REBOOT=1
+fi
+if base_firefox_is_present; then
+    SUDO_REASONS+=("remove base Firefox RPM via rpm-ostree (effective after reboot)")
+    OSTREE_NEEDS_REBOOT=1
 fi
 if firewall_needs_hardening; then
     SUDO_REASONS+=("set default firewalld zone to public (with kdeconnect, without ssh)")
@@ -135,6 +139,6 @@ if [[ -f "$DOTFILES_DIR/scripts/tpm-enroll.sh" ]]; then
     echo "   Optional: To enable TPM 2.0 LUKS auto-unlock, run:"
     echo "             $DOTFILES_DIR/scripts/tpm-enroll.sh"
 fi
-if [[ "$INSYNC_NEEDS_REBOOT" -eq 1 ]]; then
-    prompt_reboot_for_insync
+if [[ "$OSTREE_NEEDS_REBOOT" -eq 1 ]]; then
+    prompt_reboot_for_ostree
 fi
