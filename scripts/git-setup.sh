@@ -118,7 +118,10 @@ configure_gitignore() {
   if [[ -n "$current_gitignore" ]] && [[ -f "$current_gitignore" ]]; then
     print_skip "core.excludesfile already set to: $current_gitignore"
     
-    if cmp -s "$current_gitignore" "$TEMP_GITIGNORE_FILE"; then
+    # Ignore agent scratch lines appended by ensure_scratch_ignored() when comparing.
+    if cmp -s \
+      <(grep -vE '^(# Agent scratch space|\.tmp/|\.claude/worktrees/|)$' "$current_gitignore" || true) \
+      <(grep -vE '^(# Agent scratch space|\.tmp/|\.claude/worktrees/|)$' "$TEMP_GITIGNORE_FILE" || true); then
       print_skip "Existing gitignore matches recommended patterns, skipping setup"
       rm -f "$TEMP_GITIGNORE_FILE"
       TEMP_GITIGNORE_FILE=""
