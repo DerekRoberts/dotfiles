@@ -36,7 +36,7 @@ Score only what the repo's own team controls, out of 100. Template/systemic debt
 
 - Branch protection — 30: PR requirement 15, required status checks 10, at least one approving review 5. A missing PR requirement is Critical (blocking): the repo fails regardless of workflow quality, because changes can land with no review at all.
 - CI health — 25: main green 12, merge/release/scheduled healthy 7, no active breaks 6.
-- Security — 25: Dependabot 12, code scanning 9, secret scanning 4. Count each unique CVE once: a scanner finding for a CVE already counted under Dependabot (e.g. the same react-router CVE in Trivy) does not cost points twice.
+- Security — 25: Dependabot 12, code scanning 9, secret scanning 4. Count each unique CVE once: a scanner finding for a CVE already counted under Dependabot (e.g. the same react-router CVE in Trivy) does not cost points twice. Unverifiable is not zero: where the API cannot confirm a control's state (e.g. secret scanning or code-scanning alert counts returning 403/404 for the token), mark it unverified and do not deduct — score only what is observable, and record the caveat.
 - Repo-controlled standards — 10: Sonar keys per component 3, retry cap 2, results gate actually checks `needs.*.result` 3, results gates standard/working 2.
 - Hygiene — 10: Renovate backlog 6, pin freshness 2, open PR health 2.
 
