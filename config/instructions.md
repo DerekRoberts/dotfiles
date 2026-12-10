@@ -48,7 +48,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - Open every PR body with one sentence stating the problem it solves. Use `Closes #<num>` only for an issue you were given. Every PR brought to the user starts its body with three plain lines: What changes / What could go wrong / How it was verified. Give the full link. When one is urgent or blocks other work, put a `Merge now` line with the link and one reason at the top.
 - Holds: other admins use these repos, so a hold goes at the top of the PR description as `ON HOLD: <condition or ETA>`. Don't push to or list for review a held PR until its condition is met.
 - Rules, decisions, routines, prompts, and skills are saved in a repo through a PR (usually `DerekRoberts/brain`; universal rules here).
-- The user's desktop `dt14` is last-resort only, and only with the user's explicit per-use approval.
+- The user's desktop `dt14` is last-resort only, and only with the user's explicit per-use approval. The one standing exception, the scheduled queue automation, is recorded in `~/Repos/brain/config/instructions.md`.
 
 ## Directing work
 
