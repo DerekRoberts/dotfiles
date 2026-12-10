@@ -236,6 +236,8 @@ main() {
     if ! insync_is_live || base_firefox_is_present; then
         sudo -v
         ostree_needs_reboot=1
+    elif firefox_removal_staged; then
+        ostree_needs_reboot=1
     fi
 
     echo "=== Installing Applications ($PROFILE profile) ==="
