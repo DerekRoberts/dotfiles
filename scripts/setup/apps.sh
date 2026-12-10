@@ -30,9 +30,13 @@ ensure_flathub() {
 install_flatpak_app() {
     local app_id="$1" label="$2"
     section "$label"
-    if grep -Fxq "$app_id" < <(flatpak list --user --columns=application 2>/dev/null || true); then
-        success "$label already installed (Flatpak)"
+    if grep -Fxq "${app_id}"$'\t'"flathub" < <(flatpak list --user --columns=application,origin 2>/dev/null || true); then
+        success "$label already installed (Flathub)"
     else
+        if grep -Fxq "$app_id" < <(flatpak list --user --columns=application 2>/dev/null || true); then
+            info "Replacing non-Flathub $label with Flathub..."
+            flatpak uninstall --user -y "$app_id"
+        fi
         ensure_flathub
         info "Installing $label via Flatpak..."
         flatpak install --user -y flathub "$app_id"
@@ -181,8 +185,15 @@ remove_base_firefox() {
         return 0
     fi
     section "Base Firefox"
-    info "Removing base Firefox RPM via rpm-ostree (will prompt for sudo)..."
-    sudo rpm-ostree override remove firefox || warn "Failed to override-remove base Firefox"
+    local pkgs=(firefox)
+    if rpm -q firefox-langpacks >/dev/null 2>&1; then
+        pkgs+=(firefox-langpacks)
+    fi
+    info "Removing base Firefox RPM(s) via rpm-ostree (will prompt for sudo)..."
+    sudo rpm-ostree override remove "${pkgs[@]}" || {
+        warn "Failed to override-remove base Firefox"
+        return 1
+    }
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────
