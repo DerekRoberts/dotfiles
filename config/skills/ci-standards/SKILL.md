@@ -36,10 +36,12 @@ Score only what the repo's own team controls, out of 100. Template/systemic debt
 
 - Branch protection — 30: PR requirement 15, required status checks 10, at least one approving review 5. A missing PR requirement is Critical (blocking): the repo fails regardless of workflow quality, because changes can land with no review at all.
 - CI health — 25: main green 12, merge/release/scheduled healthy 7, no active breaks 6.
-- Security — 25: Dependabot 12, code scanning 9, secret scanning 4.
+- Security — 25: Dependabot 12, code scanning 9, secret scanning 4. Count each unique CVE once: a scanner finding for a CVE already counted under Dependabot (e.g. the same react-router CVE in Trivy) does not cost points twice.
 - Repo-controlled standards — 10: Sonar keys per component 3, retry cap 2, results gate actually checks `needs.*.result` 3, results gates standard/working 2.
 - Hygiene — 10: Renovate backlog 6, pin freshness 2, open PR health 2.
 
-Bands: 90+ Excellent, 70–89 Good, 50–69 Needs work, 30–49 Poor, below 30 Fail (Critical).
+Bands: 90+ Excellent, 70–89 Good, 50–69 Satisfactory, 30–49 Poor, below 30 Fail (Critical).
+
+Present assessments strengths-first: what is working comes before the findings, with the fix order after. The score tracks the state; the framing should encourage the team, not scold it.
 
 Template debt (list alongside the score, do not deduct): floating tags, SARIF attribution, Trivy gating, backend-tests gating, `paths-ignore`, missing notifier, stale-job permissions — anything confirmed across all template-derived repos.
