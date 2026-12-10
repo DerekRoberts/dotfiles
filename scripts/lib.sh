@@ -308,10 +308,14 @@ insync_is_live() {
     type -p insync >/dev/null 2>&1
 }
 
-# Base-image Firefox RPM still present on this boot? Only true on rpm-ostree
-# systems where `firefox` has not yet been override-removed.
+# Base-image Firefox RPM still present and not already staged for removal?
+# Only true on rpm-ostree systems where `firefox` is installed and not yet in
+# a pending deployment's RemovedBasePackages.
 base_firefox_is_present() {
-    command -v rpm-ostree >/dev/null 2>&1 && rpm -q firefox >/dev/null 2>&1
+    command -v rpm-ostree >/dev/null 2>&1 || return 1
+    rpm -q firefox >/dev/null 2>&1 || return 1
+    ! grep -qE '^[[:space:]]*RemovedBasePackages:.*[[:space:]]firefox([[:space:]]|$)' \
+        < <(rpm-ostree status 2>/dev/null || true)
 }
 
 # ── Firewall ─────────────────────────────────────────────────────────────────
