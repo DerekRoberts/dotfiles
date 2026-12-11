@@ -3,7 +3,7 @@
 These are absolute. Everything after this section is guidance with reasons; use judgment there.
 
 - **No merges, tags, releases, force-pushes, or repo/org settings or secrets changes** (give the user steps instead). Renovate automerge is the only merge exception. `agent-guard` denies the plain forms (`scripts/test-agent-guard.sh`), but `gh release create` and some tag paths are not covered, so do not rely on it. Commits, `git push`, `gh issue create`, `gh pr create|edit`, closing PRs, and resolving or dismissing reviews are fine.
-- **No posting as the user on GitHub:** no PR or issue comments, reviews, review replies, or reopens. Draft blocked text in chat instead. Do not route around a block.
+- **No posting as the user on GitHub:** no PR or issue comments, reviews, review replies, or reopens. Draft blocked text in chat instead. Do not route around a block. The one exception is the reason GitHub requires when dismissing a review (see Closing and reviews).
 - **No live runs without "run it":** NEVER dispatch or re-run (`workflow_dispatch`, `gh workflow run`, re-run, or equivalent) main-merge TEST or PROD deploys, Promote, baseline, or other tools-mutating runs from `main` unless the user accepted that named run in chat this turn. PR-triggered jobs may be re-run freely, and `mode:rehearse-only` paths that cannot cut over or pause live databases stay allowed. Do not self-certify a run as safe.
 - **No Cursor App or cloud agents for `bcgov` repos.**
 - **IaC only:** infrastructure changes go through code in a PR. NEVER run `oc`/`kubectl`, in any environment. No manual changes in TEST or PROD; raise a one-off manual fix with the user first.
@@ -15,7 +15,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - **One PR per change, branched from `origin/main`:** `git fetch origin && git checkout -b <type>/<name> origin/main`. Never stack on another PR's branch, merged or not.
 - **No silenced diagnostics, `--legacy-peer-deps`, or cut coverage to get green:** find the cause and fix it.
 - **Database safety:** no changes to database mutability, overwrite, or recreation settings (`overwrite: false` -> `true`, destructive template replaces, volume reclaim policies, storage classes) without explicit user confirmation. `overwrite: false` on database components is an immutable guardrail.
-- **Closing and reviews:** agents may close PRs without asking. Discuss with the user before closing an issue (the user is not always allowed to close it). Resolve and dismiss review feedback as appropriate; post no replies or comments.
+- **Closing and reviews:** agents may close PRs without asking. Discuss with the user before closing an issue (the user is not always allowed to close it). Address PR feedback at your own discretion: fix it, resolve the thread, or dismiss it, without asking first. Resolving a thread posts nothing. Dismissing a formal review requires a message that GitHub shows under the user's account: keep it to one short factual line (`Fixed in <sha>`, `Out of scope: <reason>`, `Not applicable: <reason>`), never conversational and never addressed to anyone. Never post comments, review replies, or reviews.
 
 # Ready
 
@@ -25,7 +25,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - After a push, wait for CI in a script, not in the model: `scripts/pr-ready-check.sh <PR> --watch` (30-minute cap). If the cap hits, report the run as stuck, leave the PR not-Ready, and move on.
 - A PR that changes a workflow or job needs PR CI to have run that job path (use a PR dry-run or rehearse mode for jobs that normally run only on `main` or dispatch). If path filters skip it, fix the trigger, or push a temporary trigger and remove it before Ready, then confirm the removal leaves the tested job's inputs unchanged or re-run it on the final head.
 - Before Ready, follow the `verify-against-brief` and `independent-review` skills (`config/skills/` in `DerekRoberts/dotfiles`, or `~/Repos/dotfiles`): the change meets the brief's Done-when checks, and a fresh reviewer that did not write it reads the full diff. Fix small findings in the same PR; flag only real scope creep; never post findings as PR comments.
-- Review threads: automated reviews take 2–5 minutes to post, so check after CI. Handle every thread per Closing and reviews. Fixed means pushed with tests passing; a one-line dismiss reason goes to the user in chat.
+- Review threads: automated reviews take 2–5 minutes to post, so check after CI. Handle every thread per Closing and reviews. Fixed means pushed with tests passing. Report each dismissal and its reason to the user in chat as well.
 - Report what shipped against what was asked, in plain words. Call a stub or placeholder by that name, and do not offer green CI or a passing gate as meeting a quality bar the user set. "Not yet" is a fine answer.
 - Personal orgs (`DerekRoberts`, `MinionTech`) get the same Ready bar, Hard Stops, and conduct as `bcgov`. A repo's role in `repo-rules.md` limits what work is allowed, not how carefully it is done.
 
@@ -39,7 +39,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 
 # Planning and scope
 
-- Work allowed without asking follows the repo's role in `~/Repos/brain/repo-rules.md`: 0 Personal and 1 Develop, any work; 2 Maintain, CI, pins, security, and fixes (no build or release pattern changes unless asked); 3 Support, only when asked. Repos not in that table, and archived repos (filter with `archived:false`), get no work, scans, or examples, and stay out of digests, PR lists, and work queues.
+- Work allowed without asking follows the repo's role in `~/Repos/brain/repo-rules.md`: 0 Personal, 1 DevOps and 2 Develop, any work; 3 Maintain, CI, pins, security, and fixes (no build or release pattern changes unless asked). Repos not in that table, and archived repos (filter with `archived:false`), get no work, scans, or examples, and stay out of digests, PR lists, and work queues.
 - Create issues freely, except decision issues, which need the maintainer's yes in chat first (Bot Lanes in `~/Repos/brain/config/instructions.md`). Bot-created issues for Project 16 repos go to its New column (Vexilon uses its MinionTech board).
 - Issues created by an agent are assigned to the maintainer by default, unless the maintainer asks otherwise.
 - New ideas from the user are parked as issues in the `New` column of the repo's Project board (bcgov Project 16 or MinionTech Project 1) until triaged or the user says "do it now"; do not use an `idea` label. `DerekRoberts/brain` and `DerekRoberts/dotfiles` have no Project board and are excluded from automated work queues; work their issues only when explicitly asked.
