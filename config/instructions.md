@@ -39,7 +39,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 
 # Planning and scope
 
-- Work allowed without asking follows the repo's role in `~/Repos/brain/repo-rules.md`: 0 Personal and 1 Develop, any work; 2 Maintain, CI, pins, security, and fixes (no build or release pattern changes unless asked); 3 Support, only when asked. Repos not in that table, and archived repos (filter with `archived:false`), get no work, scans, or examples, and stay out of digests, PR lists, and work queues.
+- Work allowed without asking follows the repo's role in `~/Repos/brain/repo-rules.md`: 0 Personal, 1 DevOps and 2 Develop, any work; 3 Maintain, CI, pins, security, and fixes (no build or release pattern changes unless asked). Repos not in that table, and archived repos (filter with `archived:false`), get no work, scans, or examples, and stay out of digests, PR lists, and work queues.
 - Create issues freely, except decision issues, which need the maintainer's yes in chat first (Bot Lanes in `~/Repos/brain/config/instructions.md`). Bot-created issues for Project 16 repos go to its New column (Vexilon uses its MinionTech board).
 - Issues created by an agent are assigned to the maintainer by default, unless the maintainer asks otherwise.
 - New ideas from the user are parked as issues in the `New` column of the repo's Project board (bcgov Project 16 or MinionTech Project 1) until triaged or the user says "do it now"; do not use an `idea` label. `DerekRoberts/brain` and `DerekRoberts/dotfiles` have no Project board and are excluded from automated work queues; work their issues only when explicitly asked.
