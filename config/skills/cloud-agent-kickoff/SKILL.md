@@ -31,6 +31,7 @@ Cloud Hard Stops (never merge, PR/issue comment, review reply, force-push, tags,
 - Bot PRs (Renovate, Dependabot, Mend): new PR from origin/main; never push to the bot PR (Bot Lanes).
 - Before the first commit: git config user.name "Derek Roberts" and user.email "derek.roberts@gmail.com". No Co-authored-by, Generated-with, or tool footers; verify git log --format='%B' origin/<base>..HEAD is clean before handoff.
 - PR body: three plain lines — What changes / What could go wrong / How it was verified.
+- PR and issue URLs in chat: full links rendered as bare URLs or markdown links, never wrapped in backticks (backticked URLs are not clickable).
 ```
 
 ## Optional one-liner to prepend
