@@ -71,6 +71,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 
 - Run test runners, compilers, and migrations in containers, not on the host, with at most 2 workers (Jest `--maxWorkers=2`/`--runInBand`; Vitest `--maxConcurrency=2`/`--threads=false`). Recipes: `podman-runner` skill. Docker and Podman are interchangeable; use Podman where it is the only one installed.
 - Default a missing environment or toggle to PROD, so an omitted value can never quietly select TEST or DEV.
+- Fail loudly on missing required config or prerequisites: never add guards or warning-only fallbacks that silently skip required steps just to keep a lower environment or PR green.
 - Scanners (CodeQL, Semgrep, ZAP, and similar): fix or report findings rather than excluding them. Exclude a confirmed false positive or generated code with the reason beside it; anything else only after agreeing with the maintainer it can't be fixed. Show gaps in reports rather than hiding them.
 - CI and GitHub Actions (workflows, `action.yml`, pins, gates, SARIF): load the `ci-standards` skill before editing.
 - Workflow pin bumps leave README and migration snippets alone (`@vX.Y.Z` plus https://github.com/bcgov/actions/releases). `bcgov/pubcode` is no-notify (no `workflow-notifier`; `workflow-results` `notify: false`).
