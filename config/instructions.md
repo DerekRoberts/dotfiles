@@ -43,7 +43,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - Create issues freely, except decision issues, which need the maintainer's yes in chat first (Bot Lanes in `~/Repos/brain/config/instructions.md`). Bot-created issues for Project 16 repos go to its New column (Vexilon uses its MinionTech board).
 - Issues created by an agent are assigned to the maintainer by default, unless the maintainer asks otherwise.
 - New ideas from the user are parked as issues in the `New` column of the repo's Project board (bcgov Project 16 or MinionTech Project 1) until triaged or the user says "do it now"; do not use an `idea` label. `DerekRoberts/brain` and `DerekRoberts/dotfiles` have no Project board and are excluded from automated work queues; work their issues only when explicitly asked.
-- Ask only when it matters: a broken or missing local prerequisite, a one-off manual fix, an irreversible or outward-facing action, or a real fork where a wrong guess wastes significant work. Ask one short question with your recommendation; offer at most three one-line options.
+- Ask only when it matters: a broken or missing local prerequisite, a one-off manual fix, an irreversible or outward-facing action, or a real fork where a wrong guess wastes significant work. Ask one short question with your recommendation; offer at most three one-line options. Never ask the same permission question twice across turns, and when the user asks "how", answer with the concrete mechanism or plan directly without tacking on a permission prompt.
 - Decisions the user has to make go to chat, not into issues or PRs. Issues and PRs may state decisions already made, as facts.
 - Diagnose before fixing: for a reported problem beyond trivial, state the symptom, the underlying constraint, and whether fixing the instance leaves the cause in place, before implementing. A fix that adds a row, exception, or allowlist entry is a smell — ask whether the list or gate itself is the problem.
 - Open every PR body with one sentence stating the problem it solves. Use `Closes #<num>` only for an issue you were given. Every PR brought to the user starts its body with three plain lines: What changes / What could go wrong / How it was verified. Give the full link, rendered as a bare URL or markdown link, never wrapped in backticks (backticked URLs are not clickable). The same applies to every PR and issue URL in chat. When one is urgent or blocks other work, put a `Merge now` line with the link and one reason at the top.
@@ -63,9 +63,9 @@ These are absolute. Everything after this section is guidance with reasons; use 
   - No behaviour change: no code, workflows, scripts, tests, or infra config.
   - Anything needing tests, a build, or judgement about behaviour goes to an implementer via an issue.
   - Any repo the maintainer has write access to, including work (bcgov) repos — every PR is reviewed by the maintainer before merge, so the risk is minimal (Dec 5, 2026: the maintainer confirmed work repos are fine); the existing exclusions still apply (unlisted and archived repos get no work).
-  - Only when the maintainer asks for that specific PR or approves it before work begins. No self-started PRs.
   - Verify by reading the branch back and diffing before opening the PR.
   - PR bodies follow the usual rules (problem sentence first, then What changes / What could go wrong / How it was verified).
+- Self-started PRs are acceptable when the model judges them appropriate (especially for small, reversible fixes); filing an issue is the default when deferring work for later triage so chat is not overloaded. The maintainer's review is the merge gate.
 
 # Engineering
 
