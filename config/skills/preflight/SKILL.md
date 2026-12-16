@@ -26,7 +26,7 @@ description: Ground external prompts, issues, and specs against repository reali
 ### 1. Active Repository Grounding
 
 Before analyzing the prompt, execute read-only inspections against relevant repository files:
-- **CI / Workflows:** Inspect trigger events (`on:`), permissions, runner variables, and adjacent action configs.
+- **CI / Workflows:** Inspect trigger events (`on:`), permissions, runner variables, and adjacent action configs in the target repo — and check `bcgov/quickstart-openshift/.github/workflows/` (`~/Repos/quickstart-openshift/.github/workflows/`) when adding or migrating a workflow.
 - **APIs / Backend:** Inspect route definitions, DTOs, controllers, middleware, and error handlers.
 - **Database:** Inspect entity definitions, migration files, and mutability configurations (`overwrite: false`).
 - **Frontend:** Inspect state management, component tree, API clients, and accessibility properties.

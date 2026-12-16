@@ -7,6 +7,7 @@ description: 'CI and GitHub Actions authoring rules: SHA pins, workflow lockfile
 
 # CI Standards
 
+- ALWAYS inspect `bcgov/quickstart-openshift/.github/workflows/` (`~/Repos/quickstart-openshift/.github/workflows/`) before adding or migrating a workflow so file naming, triggers, concurrency, permissions, and failure notifications match the canonical template.
 - ALWAYS use minimum permissions (e.g., `permissions: {}` in GitHub Actions).
 - Use the most recent releases of GitHub Actions. Pin ministry (`bcgov/*`) and third-party actions to full 40-character commit SHAs with a trailing tag comment; NEVER pin `@main`, and NEVER guess action versions or runner labels from memory (query live releases via `gh api` or inspect `quickstart-openshift` first). Approved organizations (`actions/*`, `github/*`, `docker/*`) may use version tags instead — SHA pins are not required for them. Verify pins against live releases or Renovate — a pin older than the current release with a stale tag comment is a finding. Examples:
   - `uses: actions/checkout@v7`
