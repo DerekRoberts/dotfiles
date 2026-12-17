@@ -16,14 +16,15 @@ Follow this skill before marking any PR Ready, after the author believes the cha
 ## Who reviews
 
 - The reviewer must be a separate agent or subagent from the one that wrote the change. The author must not review their own diff.
-- The reviewer reads the full current diff, not a summary or the author's report.
+- The reviewer reads the full current diff and the **original ask or brief** verbatim — never a paraphrased checklist of what the author chose to implement, which steers the reviewer to rubber-stamp unrequested edits.
 
 ## What to check
 
 - Correctness: the change does what the brief or ask requires, and nothing obviously broken.
-- Edge cases and failure modes: likely, costly, or silent failures (see Implementation Discipline), including races, skipped paths, and already-exists cases.
+- Edge cases and failure modes: likely, costly, or silent failures (see Implementation Discipline), including races, skipped paths, already-exists cases, and dry-run/rehearsal side effects (e.g., failure notifiers or issue creators firing when `dry_run` is `"true"`).
 - Safety: no secrets, no unsafe defaults, and no weaker Hard Stops or production safeguards.
-- Fit with the stated goal: no extra scope, and no missed part of the ask.
+- Fit with the stated goal (no unrequested changes): every modified line — including existing settings like `runs-on`, `timeout-minutes`, or unrelated config — must trace to the original ask. Flag unrequested edits to existing values and any missed part of the ask.
+- No redundant defaults: compare passed action/config inputs against the target `action.yml` or schema defaults and flag parameters that only restate the default.
 
 ## What to do with findings
 
