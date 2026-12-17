@@ -76,6 +76,7 @@ These are absolute. Everything after this section is guidance with reasons; use 
 - CI and GitHub Actions (workflows, `action.yml`, pins, gates, SARIF): load the `ci-standards` skill before editing.
 - Workflow pin bumps leave README and migration snippets alone (`@vX.Y.Z` plus https://github.com/bcgov/actions/releases). `bcgov/pubcode` is no-notify (no `workflow-notifier`; `workflow-results` `notify: false`).
 - Routine upgrades are Renovate's: check for an open Renovate or Dependabot PR before opening a version PR by hand.
+- `cert-keeper` vanity Routes end in `-vanity` unless told otherwise; check repo templates for the existing Route name rather than guessing or asking for `oc` rights.
 
 # Where things live
 
