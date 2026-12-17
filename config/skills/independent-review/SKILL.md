@@ -16,7 +16,7 @@ Follow this skill before marking any PR Ready, after the author believes the cha
 ## Who reviews
 
 - The reviewer must be a separate agent or subagent from the one that wrote the change. The author must not review their own diff.
-- The reviewer reads the full current diff and the **original ask or brief** verbatim (the author must include it in the handoff, or for work without one, the goal and done criteria recorded before editing) — never a paraphrased checklist of what the author chose to implement, which steers the reviewer to rubber-stamp unrequested edits.
+- The reviewer reads the full current diff and the **original ask or brief** verbatim (the author must include it in the handoff, or for work without one, the goal and done criteria recorded before editing) — never a paraphrased checklist or pre-justified implementation summary. If the handoff omits the verbatim ask/goal or steers the reviewer toward the author's choices, the reviewer **rejects the review** until given the raw ask and `git diff` alone.
 
 ## What to check
 
@@ -28,8 +28,8 @@ Follow this skill before marking any PR Ready, after the author believes the cha
 
 ## What to do with findings
 
-- Small findings are fixed in the same PR. Do not open an issue or send them to triage.
+- Small findings (including any unrequested diff line, redundant changed/added default, or dry-run side effect) are **blocking** — never wave them through as "minor" or "non-blocking". Fix them in the same PR; do not open an issue or send them to triage.
 - Flag only real scope creep (a change that does not belong in this PR) to the user in chat, and leave it out of the PR.
 - Never post reviewer findings as PR comments, reviews, or review threads. Report them in chat (to the author agent or the user). Comments that other bots already posted on the PR are still handled by the PR Review Threads rule; this pass does not add more.
-- After fixes are pushed, a reviewer separate from the author reads the full current diff again, including the fix commits. The PR is not Ready until CI is green again and every finding is either fixed and confirmed in that re-read or flagged as scope creep.
-- Record `Independent review: <head-sha>` (at least the 7-char short SHA of the reviewed head commit) in the PR body once the review passes (and update it after any post-fix re-read). `~/Repos/brain/scripts/ready-check.sh` rejects PRs whose marker is missing or stale.
+- After any fix commit is pushed, a reviewer separate from the author reads the full current diff again (do not rely on the earlier review). The PR is not Ready until CI is green again and every finding is either fixed and confirmed in that re-read or flagged as scope creep.
+- Record `Independent review: <head-sha>` (at least the 7-char short SHA of the reviewed head commit) in the PR body only after the final head commit passes that review (and update it after any post-fix re-read). `~/Repos/brain/scripts/ready-check.sh` rejects PRs whose marker is missing or stale.
