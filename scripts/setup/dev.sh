@@ -499,9 +499,19 @@ install_antigravity() {
     fi
     bash "$UPDATER"
 
-    local ANTI_BIN="$HOME/.local/bin/antigravity/antigravity"
+    local ANTI_BIN=""
+    local candidate
+    for candidate in \
+        "$HOME/.local/bin/antigravity/antigravity-app" \
+        "$HOME/.local/bin/antigravity/antigravity"; do
+        if [[ -x "$candidate" ]]; then
+            ANTI_BIN="$candidate"
+            break
+        fi
+    done
+
     local APPS_DIR="$HOME/.local/share/applications"
-    if [[ -f "$ANTI_BIN" ]]; then
+    if [[ -n "$ANTI_BIN" ]]; then
         mkdir -p "$APPS_DIR"
         cat > "$APPS_DIR/antigravity.desktop" << DESKTOP
 [Desktop Entry]
