@@ -31,23 +31,47 @@ deny() {
     exit 2
 }
 
-# gh pr create must link an issue: Closes/Fixes/Resolves/Refs #N (or
-# owner/repo#N, or an issue URL) in the command or its --body-file.
-# AGENT_GUARD_NO_ISSUE=1 in front of the command is the override.
-pr_create() {
-    text="$cmd"
-    bf="$(printf '%s\n' "${cmd#*gh pr create}" | sed -nE 's/.*(--body-file|[[:space:]]-F)[=[:space:]]+([^[:space:]]+).*/\2/p' | head -n 1 | tr -d "\"'")"
-    case "$bf" in
-        ''|-) ;;
-        \~/*) bf="$HOME/${bf#\~/}" ;;
-        /*) ;;
-        *) bf="$dir/$bf" ;;
+# gh pr create must link an issue: Closes/Fixes/Resolves/Refs #N,
+# owner/repo#N, or an issue URL, in that command (and its heredoc) or its
+# --body-file. AGENT_GUARD_NO_ISSUE=1 in front of the command is the override.
+resolve_path() {
+    case "$1" in
+        \~) echo "$HOME" ;;
+        \~/*) echo "$HOME/${1#\~/}" ;;
+        /*) echo "$1" ;;
+        *) echo "$cwd/$1" ;;
     esac
-    if [ -n "$bf" ] && [ "$bf" != - ] && [ -f "$bf" ]; then
-        text="$text
-$(cat "$bf")"
+}
+pr_create() {
+    # Inspect only this gh pr create command, any attached heredoc, and its
+    # --body-file so unrelated commands cannot satisfy the check.
+    text="$c"
+    hd_delim="$(printf '%s\n' "$c" | sed -nE "s/.*[[:space:]]<<(-?)[[:space:]]*('([[:alnum:]_.-]+)'|\"([[:alnum:]_.-]+)\"|([[:alnum:]_.-]+))[[:space:]]*$/\1:\3\4\5/p")"
+    if [ -n "$hd_delim" ]; then
+        hd_dash=""
+        case "$hd_delim" in -*) hd_dash=1 ;; esac
+        hd_delim="${hd_delim#*:}"
+        while IFS= read -r hd_line; do
+            text="$text
+$hd_line"
+            cmp_line="$hd_line"
+            if [ -n "$hd_dash" ]; then
+                while [ "${cmp_line#	}" != "$cmp_line" ]; do
+                    cmp_line="${cmp_line#	}"
+                done
+            fi
+            [ "$cmp_line" = "$hd_delim" ] && break
+        done
     fi
-    printf '%s\n' "$text" | grep -Eiq '(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[:[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+' && return
+    bf="$(printf '%s\n' "$c" | sed -nE "s/.*(--body-file|[[:space:]]-F)[=[:space:]]+(\"([^\"]*)\"|'([^']*)'|([^[:space:]\"']+)).*/\3\4\5/p")"
+    if [ -n "$bf" ] && [ "$bf" != - ]; then
+        bf="$(resolve_path "$bf")"
+        if [ -f "$bf" ]; then
+            text="$text
+$(cat "$bf")"
+        fi
+    fi
+    printf '%s\n' "$text" | grep -Eiq '(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[:[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|(^|[^[:alnum:]_./-])[[:alnum:]_.-]+/[[:alnum:]_.-]+#[0-9]+|github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+' && return
     echo "agent-guard: gh pr create needs an issue reference in the PR body (Closes #N, Refs #N, or owner/repo#N). If no issue exists, prefix the command with AGENT_GUARD_NO_ISSUE=1." >&2
     exit 2
 }
@@ -117,8 +141,13 @@ cmd="$2" dir="${3:-$PWD}"
 # One simple command per line, so a commit message that mentions
 # "gh pr merge" is not mistaken for one.
 printf '%s\n' "$cmd" | sed -E 's/(&&|\|\||;|\|)/\n/g' | {
+cwd="$dir"
+prev_cwd=""
 while read -r c; do
     case "$c" in
+        "cd")   prev_cwd="$cwd"; cwd="$HOME" ;;
+        "cd -") [ -z "$prev_cwd" ] || { tmp_cwd="$cwd"; cwd="$prev_cwd"; prev_cwd="$tmp_cwd"; } ;;
+        "cd "*) next_cwd="$(resolve_path "$(printf '%s' "${c#cd }" | tr -d "\"'")")"; prev_cwd="$cwd"; cwd="$next_cwd" ;;
         "gh issue transfer"*) continue ;;
 
         "gh pr merge"*)                                   deny "merging a PR" ;;

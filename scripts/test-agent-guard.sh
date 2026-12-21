@@ -47,6 +47,48 @@ allow 'gh pr create --title t --body-file body-ref.md' "$TMP"
 allow "gh pr create --title t -F $TMP/body-ref.md"
 deny  'gh pr create --title t --body-file body-none.md' "$TMP"
 deny  'gh pr create --title t --body-file missing.md' "$TMP"
+allow 'gh pr create --title t --body "o/r#7"'
+deny  'echo "Refs #1" && gh pr create --title t --body b'
+deny  'gh pr create --title t1 --body b1 && gh pr create --title t2 --body "Refs #2"'
+deny  'gh pr create --title t --body "foo" && echo "Refs #1"'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\''
+No ref here.
+EOF
+gh pr create --title t2 --body "Refs #2"'
+allow 'gh pr create --title t --body-file - <<'\''EOF'\''
+Problem.
+
+Closes #4
+EOF
+gh pr view 1'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\''
+Problem.
+
+Closes #4
+EOF
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<-EOF
+	Problem.
+
+	Closes #4
+	EOF
+gh pr merge 1'
+allow 'gh pr create --title t --body-file - <<-EOF
+	Problem.
+
+	Closes #4
+	EOF'
+deny  'gh issue view https://github.com/o/r/issues/8 && gh pr create --title t --body-file body-none.md' "$TMP"
+cp "$TMP/body-ref.md" "$TMP/body ref.md"
+allow 'gh pr create --title t --body-file "body ref.md"' "$TMP"
+allow "gh pr create --title t -F 'body ref.md'" "$TMP"
+allow 'gh pr create --title t --body-file="body ref.md"' "$TMP"
+mkdir -p "$TMP/sub" && cp "$TMP/body-ref.md" "$TMP/sub/linked.md"
+allow 'cd sub && gh pr create --title t --body-file linked.md' "$TMP"
+deny  'cd sub && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'cd sub && cd - && gh pr create --title t --body-file linked.md' "$TMP"
+allow 'cd sub && cd - && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'gh pr create --title t --body "https://example.com/foo/bar#1"'
 deny  "gh issue create --title t -F $TMP/body-ref.md && gh pr create --title t --body b"
 mkdir -p "$TMP/home" && cp "$TMP/body-ref.md" "$TMP/home/b.md"
 HOME="$TMP/home" expect allow shell 'gh pr create --title t --body-file ~/b.md'

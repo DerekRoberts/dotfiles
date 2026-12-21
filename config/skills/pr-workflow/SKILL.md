@@ -3,9 +3,10 @@ name: pr-workflow
 description: >-
   Reference detail behind the Ready checklist in config/instructions.md: PR
   body format, issue linking, holds, trivial and self-started PRs, CI coverage
-  for changed workflow jobs, review threads, and bot-to-bot briefs. Use when
-  opening or editing a PR, writing a brief for another bot, deciding whether a
-  change can skip the implementer handoff, or placing a hold.
+  for changed workflow jobs, review threads, issue creation and board routing,
+  and bot-to-bot briefs. Use when opening or editing a PR, creating or routing
+  an issue, writing a brief for another bot, deciding whether a change can skip
+  the implementer handoff, or placing a hold.
 ---
 
 > This file lives in `DerekRoberts/dotfiles` at `config/skills/pr-workflow/`. `scripts/setup/ai.sh` copies every directory under `config/skills/` into `~/.agents/skills/`. It holds the reference detail moved out of the always-loaded `config/instructions.md`; the Hard Stops and the Ready checklist there win on any conflict.
@@ -14,7 +15,7 @@ description: >-
 
 - First sentence: the problem the PR solves.
 - Then three plain lines: What changes / What could go wrong / How it was verified.
-- Issue link: `Closes #<num>` only for an issue you were given and the PR fully resolves; `Refs #<num>` for partial work or a related issue. `agent-guard` denies `gh pr create` when the command (or its `--body-file`) has no `Closes`/`Fixes`/`Resolves`/`Refs #<num>` or issue URL. When there is genuinely no issue (a trivial PR), prefix the command with `AGENT_GUARD_NO_ISSUE=1`.
+- Issue link: `Closes #<num>` only for an issue you were given and the PR fully resolves; `Refs #<num>` for partial work or a related issue. `agent-guard` denies `gh pr create` when the command (or its `--body-file`) has no `Closes`/`Fixes`/`Resolves`/`Refs #<num>`, `owner/repo#<num>`, or issue URL. When there is genuinely no issue (a trivial PR), prefix the command with `AGENT_GUARD_NO_ISSUE=1`.
 - Links in bodies and chat are bare URLs or markdown links, never in backticks (backticked URLs are not clickable).
 - When a PR is urgent or blocks other work, put a `Merge now` line with the link and one reason at the top of the hand-off.
 - Squash merge adds a co-author when the commit author email differs from the merger's, so set the commit identity before the first commit.
