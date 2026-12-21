@@ -47,6 +47,7 @@ allow 'gh pr create --title t --body-file body-ref.md' "$TMP"
 allow "gh pr create --title t -F $TMP/body-ref.md"
 deny  'gh pr create --title t --body-file body-none.md' "$TMP"
 deny  'gh pr create --title t --body-file missing.md' "$TMP"
+deny  "gh issue create --title t -F $TMP/body-ref.md && gh pr create --title t --body b"
 mkdir -p "$TMP/home" && cp "$TMP/body-ref.md" "$TMP/home/b.md"
 HOME="$TMP/home" expect allow shell 'gh pr create --title t --body-file ~/b.md'
 

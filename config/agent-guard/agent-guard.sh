@@ -36,7 +36,7 @@ deny() {
 # AGENT_GUARD_NO_ISSUE=1 in front of the command is the override.
 pr_create() {
     text="$cmd"
-    bf="$(printf '%s\n' "$cmd" | sed -nE 's/.*(--body-file|[[:space:]]-F)[=[:space:]]+([^[:space:]]+).*/\2/p' | head -n 1 | tr -d "\"'")"
+    bf="$(printf '%s\n' "${cmd#*gh pr create}" | sed -nE 's/.*(--body-file|[[:space:]]-F)[=[:space:]]+([^[:space:]]+).*/\2/p' | head -n 1 | tr -d "\"'")"
     case "$bf" in
         ''|-) ;;
         \~/*) bf="$HOME/${bf#\~/}" ;;
