@@ -170,6 +170,55 @@ deny  'gh pr create --title t \
 allow 'gh pr create --title t \
 --body-file body-ref.md' "$TMP"
 deny  "gh pr merge 1\\"
+# Arithmetic shift, double-quoted/continued/empty heredoc delimiters, fd heredocs,
+# # after escaped space, >| clobber, redirect attached to arg, unused heredoc, cd -L
+deny  "echo \$((1 << 2)) && gh pr merge 1"
+deny  'gh pr create --title t --body-file - <<"E\F"
+Closes #1
+E\F
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<E\
+F
+Closes #1
+EF
+gh pr merge 1'
+allow 'gh pr create --title t --body-file - <<""
+Closes #1
+
+gh pr view 1'
+allow 'gh pr create --title t --body-file - <<'\''A'\'' 3<<'\''B'\''
+Closes #1
+A
+no ref
+B'
+cp "$TMP/body-ref.md" "$TMP/my #ref.md"
+allow 'gh pr create --title t --body-file my\ #ref.md' "$TMP"
+allow 'gh pr create >|/dev/null --body-file body-ref.md --title t' "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md>/dev/null' "$TMP"
+deny  'gh pr create --title t --body-file body-none.md <<'\''EOF'\''
+Closes #1
+EOF' "$TMP"
+mkdir -p "$TMP/real/nested" && ln -sfn "$TMP/real/nested" "$TMP/link"
+allow 'cd -L -- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'cd -P -- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'echo foo \
+#comment <<EOF
+gh pr merge 1'
+deny  "echo \$(( \$(echo 1; gh pr merge 1) ))"
+deny  "echo \$((1
+gh pr merge 1"
+cp "$TMP/body-ref.md" "$TMP/123"
+allow "gh pr create --title t --body-file '123'>/dev/null" "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md&>/dev/null' "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md&>>/dev/null' "$TMP"
+deny  'gh pr create --title t --body-file - <<'\''A'\'' 00<<'\''B'\''
+Closes #1
+A
+no ref
+B'
+allow $'cd -L\t-- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+mkdir -p "$TMP/cdbase/sub" && cp "$TMP/body-ref.md" "$TMP/cdbase/sub/body-ref.md"
+CDPATH="$TMP/cdbase" expect allow shell 'cd sub && gh pr create --title t --body-file body-ref.md' "$TMP/real"
 deny  'gh issue view https://github.com/o/r/issues/8 && gh pr create --title t --body-file body-none.md' "$TMP"
 cp "$TMP/body-ref.md" "$TMP/body ref.md"
 allow 'gh pr create --title t --body-file "body ref.md"' "$TMP"

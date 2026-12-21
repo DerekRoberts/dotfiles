@@ -59,51 +59,83 @@ split_commands() {
     { lines[++n] = $0 }
     END {
         sq = sprintf("%c", 39)
-        in_sq = 0; in_dq = 0; esc = 0; cont = 0
+        in_sq = 0; in_dq = 0; esc = 0; cont = 0; in_word = 0; pre_esc_word = 0; arith = 0
         seg = ""; ns = 0; nh = 0
-        split("", segs); split("", hseg); split("", hdelim); split("", hdash); split("", hbody)
+        split("", segs); split("", hseg); split("", hdelim); split("", hdash); split("", hfd); split("", hbody); split("", arith_p)
         for (i = 1; i <= n; i++) {
             line = lines[i]
             len = length(line)
             if (!in_sq && !in_dq && !cont) {
-                seg = ""; ns = 0; nh = 0
-                split("", segs); split("", hseg); split("", hdelim); split("", hdash); split("", hbody)
+                seg = ""; ns = 0; nh = 0; in_word = 0; arith = 0
+                split("", segs); split("", hseg); split("", hdelim); split("", hdash); split("", hfd); split("", hbody); split("", arith_p)
             }
             cont = 0
             for (p = 1; p <= len; p++) {
                 ch = substr(line, p, 1)
-                if (esc) { seg = seg ch; esc = 0; continue }
+                if (esc) { seg = seg ch; esc = 0; in_word = 1; continue }
                 if (in_sq) {
                     seg = seg ch
                     if (ch == sq) in_sq = 0
+                    in_word = 1
                     continue
                 }
-                if (ch == "\\") { seg = seg ch; esc = 1; continue }
+                if (ch == "\\") { pre_esc_word = in_word; seg = seg ch; esc = 1; in_word = 1; continue }
                 if (in_dq) {
                     seg = seg ch
                     if (ch == "\"") in_dq = 0
+                    in_word = 1
                     continue
                 }
-                if (ch == sq) { seg = seg ch; in_sq = 1; continue }
-                if (ch == "\"") { seg = seg ch; in_dq = 1; continue }
-                pv = p > 1 ? substr(line, p - 1, 1) : ""
-                if (ch == "#" && (p == 1 || pv ~ /[ \t;|&()]/)) {
-                    break
+                if (ch == sq) { seg = seg ch; in_sq = 1; in_word = 1; continue }
+                if (ch == "\"") { seg = seg ch; in_dq = 1; in_word = 1; continue }
+                if (ch == "$" && substr(line, p + 1, 2) == "((") {
+                    arith++; arith_p[arith] = 0
+                    seg = seg "$(("; p += 2; in_word = 1; continue
                 }
                 nx = substr(line, p + 1, 1)
+                if (arith > 0) {
+                    if (ch == "(") { arith_p[arith]++; seg = seg ch; continue }
+                    if (ch == ")") {
+                        if (arith_p[arith] > 0) { arith_p[arith]--; seg = seg ch; continue }
+                        if (nx == ")") { seg = seg "))"; p++; arith--; continue }
+                    }
+                    if ((ch == "&" && nx == "&") || (ch == "|" && nx == "|")) {
+                        segs[++ns] = trim(seg); seg = ""; in_word = 0; p++; continue
+                    }
+                    if (ch == ";" || ch == "|") {
+                        segs[++ns] = trim(seg); seg = ""; in_word = 0; continue
+                    }
+                    seg = seg ch; continue
+                }
+                if (ch == " " || ch == "\t") {
+                    seg = seg ch; in_word = 0; continue
+                }
+                if (ch == "#" && !in_word) {
+                    break
+                }
                 if ((ch == "&" && nx == "&") || (ch == "|" && nx == "|")) {
-                    segs[++ns] = trim(seg); seg = ""; p++; continue
+                    segs[++ns] = trim(seg); seg = ""; in_word = 0; p++; continue
                 }
                 if (ch == ";" || ch == "|") {
-                    segs[++ns] = trim(seg); seg = ""; continue
+                    segs[++ns] = trim(seg); seg = ""; in_word = 0; continue
+                }
+                pv = p > 1 ? substr(line, p - 1, 1) : ""
+                if (ch == ">" && nx == "|") {
+                    seg = seg ">|"; p++; in_word = 0; continue
                 }
                 if (ch == "&" && pv != ">" && pv != "<" && nx != ">") {
-                    segs[++ns] = trim(seg); seg = ""; continue
+                    segs[++ns] = trim(seg); seg = ""; in_word = 0; continue
                 }
                 if (ch == "<" && nx == "<") {
                     if (substr(line, p + 2, 1) == "<") {
                         while (p <= len && substr(line, p, 1) == "<") { seg = seg "<"; p++ }
-                        p--; continue
+                        p--; in_word = 0; continue
+                    }
+                    fd_num = ""
+                    if (match(seg, /(^|[ \t;|&()])[0-9]+$/)) {
+                        fd_tok = substr(seg, RSTART, RLENGTH)
+                        sub(/^[ \t;|&()]/, "", fd_tok)
+                        fd_num = fd_tok
                     }
                     seg = seg "<<"
                     p += 2
@@ -112,42 +144,58 @@ split_commands() {
                     while (p <= len && (substr(line, p, 1) == " " || substr(line, p, 1) == "\t")) {
                         seg = seg substr(line, p, 1); p++
                     }
-                    delim = ""; dsq = 0; ddq = 0; desc = 0
-                    while (p <= len) {
+                    delim = ""; has_delim = 0; dsq = 0; ddq = 0; desc = 0
+                    while (1) {
+                        if (p > len) {
+                            if (desc && i < n) {
+                                seg = substr(seg, 1, length(seg) - 1)
+                                i++; line = lines[i]; len = length(line); p = 1; desc = 0
+                                continue
+                            }
+                            break
+                        }
                         dc = substr(line, p, 1)
-                        if (desc) { seg = seg dc; delim = delim dc; desc = 0; p++; continue }
+                        if (desc) {
+                            if (ddq && dc != "$" && dc != "`" && dc != "\"" && dc != "\\") delim = delim "\\"
+                            seg = seg dc; delim = delim dc; desc = 0; has_delim = 1; p++; continue
+                        }
                         if (dsq) {
                             seg = seg dc
                             if (dc == sq) dsq = 0
                             else delim = delim dc
-                            p++; continue
+                            has_delim = 1; p++; continue
                         }
                         if (ddq) {
                             seg = seg dc
                             if (dc == "\\") desc = 1
                             else if (dc == "\"") ddq = 0
                             else delim = delim dc
-                            p++; continue
+                            has_delim = 1; p++; continue
                         }
                         if (dc == "\\") { seg = seg dc; desc = 1; p++; continue }
-                        if (dc == sq) { seg = seg dc; dsq = 1; p++; continue }
-                        if (dc == "\"") { seg = seg dc; ddq = 1; p++; continue }
+                        if (dc == sq) { seg = seg dc; dsq = 1; has_delim = 1; p++; continue }
+                        if (dc == "\"") { seg = seg dc; ddq = 1; has_delim = 1; p++; continue }
                         if (dc ~ /[ \t;|&<>()]/) { p--; break }
-                        seg = seg dc; delim = delim dc; p++
+                        seg = seg dc; delim = delim dc; has_delim = 1; p++
                     }
-                    if (delim != "") {
+                    if (has_delim) {
                         nh++
                         hseg[nh] = ns + 1
                         hdelim[nh] = delim
                         hdash[nh] = dash
+                        hfd[nh] = (fd_num == "" || fd_num ~ /^0+$/) ? 1 : 0
                     }
+                    in_word = 0
                     continue
                 }
+                if (ch == "(" || ch == ")" || ch == ">" || ch == "<") in_word = 0
+                else in_word = 1
                 seg = seg ch
             }
             if (esc) {
                 seg = substr(seg, 1, length(seg) - 1)
                 esc = 0
+                in_word = pre_esc_word
                 cont = 1
                 continue
             }
@@ -164,7 +212,7 @@ split_commands() {
                     if (cmp == hdelim[h]) break
                     body = body "H" bl "\n"
                 }
-                hbody[hseg[h]] = body
+                if (hfd[h]) hbody[hseg[h]] = body
             }
             for (s = 1; s <= ns; s++) {
                 if (segs[s] != "") {
@@ -189,31 +237,57 @@ body_file_arg() {
     { lines[++ln] = $0 }
     END {
         sq = sprintf("%c", 39)
-        in_sq = 0; in_dq = 0; esc = 0; in_tok = 0; tok = ""; nw = 0
+        in_sq = 0; in_dq = 0; esc = 0; in_tok = 0; tok = ""; tok_quoted = 0; nw = 0; skip_redir = 0
         for (li = 1; li <= ln; li++) {
             line = lines[li]; len = length(line)
             for (p = 1; p <= len; p++) {
                 ch = substr(line, p, 1)
                 if (esc) {
                     if (in_dq && ch != "$" && ch != "`" && ch != "\"" && ch != "\\") tok = tok "\\"
-                    tok = tok ch; in_tok = 1; esc = 0; continue
+                    tok = tok ch; in_tok = 1; tok_quoted = 1; esc = 0; continue
                 }
                 if (in_sq) {
                     if (ch == sq) in_sq = 0
                     else tok = tok ch
-                    in_tok = 1; continue
+                    in_tok = 1; tok_quoted = 1; continue
                 }
                 if (in_dq) {
                     if (ch == "\\") esc = 1
                     else if (ch == "\"") in_dq = 0
                     else tok = tok ch
-                    in_tok = 1; continue
+                    in_tok = 1; tok_quoted = 1; continue
                 }
-                if (ch == "\\") { esc = 1; in_tok = 1; continue }
-                if (ch == sq) { in_sq = 1; in_tok = 1; continue }
-                if (ch == "\"") { in_dq = 1; in_tok = 1; continue }
+                if (ch == "\\") { esc = 1; in_tok = 1; tok_quoted = 1; continue }
+                if (ch == sq) { in_sq = 1; in_tok = 1; tok_quoted = 1; continue }
+                if (ch == "\"") { in_dq = 1; in_tok = 1; tok_quoted = 1; continue }
+                nx = substr(line, p + 1, 1)
+                if ((ch == "&" && nx == ">") || ch == ">" || ch == "<") {
+                    if (in_tok) {
+                        if (skip_redir) skip_redir = 0
+                        else if (tok_quoted || tok !~ /^[0-9]+$/) w[++nw] = tok
+                        tok = ""; in_tok = 0; tok_quoted = 0
+                    }
+                    if (ch == "&" && nx == ">") {
+                        p++
+                        if (substr(line, p + 1, 1) == ">") p++
+                    } else if (ch == ">" && (nx == ">" || nx == "|" || nx == "&")) p++
+                    else if (ch == "<") {
+                        if (nx == "&" || nx == ">") p++
+                        else if (nx == "<") {
+                            p++
+                            nx2 = substr(line, p + 1, 1)
+                            if (nx2 == "-" || nx2 == "<") p++
+                        }
+                    }
+                    skip_redir = 1
+                    continue
+                }
                 if (ch == " " || ch == "\t") {
-                    if (in_tok) { w[++nw] = tok; tok = ""; in_tok = 0 }
+                    if (in_tok) {
+                        if (skip_redir) skip_redir = 0
+                        else w[++nw] = tok
+                        tok = ""; in_tok = 0; tok_quoted = 0
+                    }
                     continue
                 }
                 tok = tok ch; in_tok = 1
@@ -223,10 +297,12 @@ body_file_arg() {
             } else if (esc) {
                 esc = 0
             } else if (in_tok) {
-                w[++nw] = tok; tok = ""; in_tok = 0
+                if (skip_redir) skip_redir = 0
+                else w[++nw] = tok
+                tok = ""; in_tok = 0; tok_quoted = 0
             }
         }
-        if (in_tok) w[++nw] = tok
+        if (in_tok && !skip_redir) w[++nw] = tok
         bf = ""
         for (i = 1; i <= nw; i++) {
             a = w[i]
@@ -247,12 +323,14 @@ body_file_arg() {
 }
 
 pr_create() {
-    # Inspect only this gh pr create command, its attached heredoc lines (H*),
-    # and its --body-file so unrelated commands cannot satisfy the check.
-    text="$c
-$hd_text"
+    # Inspect only this gh pr create command, its effective --body-file, and
+    # its stdin heredoc only when --body-file is "-".
+    text="$c"
     bf="$(body_file_arg "$c")"
-    if [ -n "$bf" ] && [ "$bf" != - ]; then
+    if [ "$bf" = - ]; then
+        text="$text
+$hd_text"
+    elif [ -n "$bf" ]; then
         bf="$(resolve_path "$bf")"
         if [ -f "$bf" ]; then
             text="$text
@@ -262,6 +340,34 @@ $(cat "$bf")"
     printf '%s\n' "$text" | grep -Eiq '(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[:[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|(^|[^[:alnum:]_./-])[[:alnum:]_.-]+/[[:alnum:]_.-]+#[0-9]+|github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+' && return
     echo "agent-guard: gh pr create needs an issue reference in the PR body (Closes #N, Refs #N, or owner/repo#N). If no issue exists, prefix the command with AGENT_GUARD_NO_ISSUE=1." >&2
     exit 2
+}
+
+resolve_cd() {
+    rc_mode="-L"
+    rc_args="$(printf '%s' "$1" | sed -E 's/^[[:space:]]+//')"
+    while [ -n "$rc_args" ]; do
+        case "$rc_args" in
+            "-L"|"-L	"*|"-L "*) rc_mode="-L"; rc_args="${rc_args#-L}" ;;
+            "-P"|"-P	"*|"-P "*) rc_mode="-P"; rc_args="${rc_args#-P}" ;;
+            "--"|"--	"*|"-- "*) rc_args="$(printf '%s' "${rc_args#--}" | sed -E 's/^[[:space:]]+//')"; break ;;
+            *) break ;;
+        esac
+        rc_args="$(printf '%s' "$rc_args" | sed -E 's/^[[:space:]]+//')"
+    done
+    rc_target="$(printf '%s' "$rc_args" | tr -d "\"'")"
+    case "$rc_target" in
+        "") prev_cwd="$cwd"; cwd="$HOME"; return ;;
+        "-") [ -z "$prev_cwd" ] || { tmp_cwd="$cwd"; cwd="$prev_cwd"; prev_cwd="$tmp_cwd"; }; return ;;
+        \~) rc_target="$HOME" ;;
+        \~/*) rc_target="$HOME/${rc_target#\~/}" ;;
+    esac
+    prev_cwd="$cwd"
+    if [ "$rc_mode" = -P ]; then
+        next_cwd="$(cd -- "$cwd" >/dev/null 2>&1 && cd -P -- "$rc_target" >/dev/null 2>&1 && pwd -P)" || next_cwd="$(resolve_path "$rc_target")"
+    else
+        next_cwd="$(cd -- "$cwd" >/dev/null 2>&1 && cd -L -- "$rc_target" >/dev/null 2>&1 && pwd -L)" || next_cwd="$(resolve_path "$rc_target")"
+    fi
+    cwd="$next_cwd"
 }
 
 if [ "$1" = mcp ]; then
@@ -355,13 +461,7 @@ ${raw#L}" ;;
     done
     case "$c" in
         "cd")   prev_cwd="$cwd"; cwd="$HOME" ;;
-        "cd "*)
-            cd_arg="$(printf '%s' "${c#cd }" | sed -E 's/^[[:space:]]+//; s/^(-[PL]([[:space:]]+|$))*(--([[:space:]]+|$))?//; s/^[[:space:]]+//')"
-            case "$cd_arg" in
-                "") prev_cwd="$cwd"; cwd="$HOME" ;;
-                "-") [ -z "$prev_cwd" ] || { tmp_cwd="$cwd"; cwd="$prev_cwd"; prev_cwd="$tmp_cwd"; } ;;
-                *) next_cwd="$(resolve_path "$(printf '%s' "$cd_arg" | tr -d "\"'")")"; prev_cwd="$cwd"; cwd="$next_cwd" ;;
-            esac ;;
+        "cd "*) resolve_cd "${c#cd }" ;;
         "gh issue transfer"*) continue ;;
 
         "gh pr merge"*)                                   deny "merging a PR" ;;
