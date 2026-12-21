@@ -19,11 +19,36 @@ allow() { expect allow shell "$@"; }
 deny()  { expect deny shell "$@"; }
 
 # Everyday work
-allow 'gh pr create --title "t" --body "b"'
+allow 'gh pr create --title "t" --body "Closes #1"'
 allow 'gh pr edit 12 --body "b"'
 allow 'gh pr view 12'
 allow 'git push -u origin feat/x'
 allow 'git commit -m "docs: explain why gh pr merge is blocked"'
+
+# gh pr create must reference an issue (or opt out explicitly)
+allow 'gh pr create --title t --body "Problem. Closes #12"'
+allow 'gh pr create --title t --body "Fixes #3"'
+allow 'gh pr create --title t --body "Refs: bcgov/nr-fom#7"'
+allow 'gh pr create --title t --body "See https://github.com/o/r/issues/5"'
+allow 'cd /tmp && gh pr create --title t --body "refs #9"'
+allow "gh pr create --title t --body-file - <<'EOF'
+Problem.
+
+Closes #4
+EOF"
+deny  'gh pr create --title t --body b'
+deny  'gh pr create --title t --body "prefs #3"'
+deny  'gh pr create --title t --body "issue #3"'
+deny  'gh pr create --fill'
+allow 'AGENT_GUARD_NO_ISSUE=1 gh pr create --title t --body b'
+printf 'Problem.\n\nRefs #8\n' > "$TMP/body-ref.md"
+printf 'Problem only.\n' > "$TMP/body-none.md"
+allow 'gh pr create --title t --body-file body-ref.md' "$TMP"
+allow "gh pr create --title t -F $TMP/body-ref.md"
+deny  'gh pr create --title t --body-file body-none.md' "$TMP"
+deny  'gh pr create --title t --body-file missing.md' "$TMP"
+mkdir -p "$TMP/home" && cp "$TMP/body-ref.md" "$TMP/home/b.md"
+HOME="$TMP/home" expect allow shell 'gh pr create --title t --body-file ~/b.md'
 
 # Merging
 deny  'gh pr merge 12 --squash'
@@ -131,7 +156,7 @@ allow 'gh api repos/o/r/branches/main/protection'
 allow 'gh repo view o/r'
 
 # Crunchy: contributions and issue transfers allowed
-allow 'gh pr create -R bcgov/action-crunchy --title t --body b'
+allow 'gh pr create -R bcgov/action-crunchy --title t --body "Refs #1"'
 allow 'git push' "$HOME/Repos/action-crunchy"
 allow 'cd ~/Repos/action-crunchy && git commit -m x'
 allow 'git commit -m x -- crunchy/file' "$HOME/Repos/actions-openshift"

@@ -31,6 +31,27 @@ deny() {
     exit 2
 }
 
+# gh pr create must link an issue: Closes/Fixes/Resolves/Refs #N (or
+# owner/repo#N, or an issue URL) in the command or its --body-file.
+# AGENT_GUARD_NO_ISSUE=1 in front of the command is the override.
+pr_create() {
+    text="$cmd"
+    bf="$(printf '%s\n' "$cmd" | sed -nE 's/.*(--body-file|[[:space:]]-F)[=[:space:]]+([^[:space:]]+).*/\2/p' | head -n 1 | tr -d "\"'")"
+    case "$bf" in
+        ''|-) ;;
+        \~/*) bf="$HOME/${bf#\~/}" ;;
+        /*) ;;
+        *) bf="$dir/$bf" ;;
+    esac
+    if [ -n "$bf" ] && [ "$bf" != - ] && [ -f "$bf" ]; then
+        text="$text
+$(cat "$bf")"
+    fi
+    printf '%s\n' "$text" | grep -Eiq '(^|[^[:alnum:]])(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[:[:space:]]+([[:alnum:]_.-]+/[[:alnum:]_.-]+)?#[0-9]+|github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+' && return
+    echo "agent-guard: gh pr create needs an issue reference in the PR body (Closes #N, Refs #N, or owner/repo#N). If no issue exists, prefix the command with AGENT_GUARD_NO_ISSUE=1." >&2
+    exit 2
+}
+
 if [ "$1" = mcp ]; then
     tool="$2"
     case "$tool" in
@@ -101,6 +122,8 @@ while read -r c; do
         "gh issue transfer"*) continue ;;
 
         "gh pr merge"*)                                   deny "merging a PR" ;;
+        "AGENT_GUARD_NO_ISSUE=1 gh pr create"*) continue ;;
+        "gh pr create"*)                                  pr_create ;;
         "gh pr ready"*"--undo"*) continue ;;
         "gh pr ready"*)
             pr_arg="${c#gh pr ready}"
