@@ -48,7 +48,7 @@ source ~/.bashrc
 | **Essential Desktop Apps** (Chrome, VLC, Insync) | ✅ | ✅ |
 | **Git Setup & SSH Commit Signing** (`git-setup.sh`) | ❌ *(Untouched)* | ✅ |
 | **Global Git Hooks (gitleaks secret scanning)** | ❌ | ✅ |
-| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`) | ❌ | ✅ |
+| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus the `podman` CLI on Apple Silicon Macs) | ❌ | ✅ |
 | **Node.js LTS** (via NVM) | ❌ | ✅ |
 | **AI Assistants & Prompt Rules** (Cursor, Grok Bot, Antigravity Hub, Ponytail) | ❌ | ✅ |
 | **Drop-Down Terminal** (Yakuake) | ❌ | ✅ |
@@ -128,6 +128,8 @@ Two other deliberate trade-offs:
 ## Dropbox Backup (`rclone`)
 
 In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup` to `~/.local/bin/`, prompts to authorize the `dropbox:` remote (`rclone config create dropbox dropbox`), and enables `dt14-dropbox-mirror.timer` (every 2 hours, `Persistent=true`).
+
+Linux only: on macOS, setup installs neither `rclone` nor the Dropbox backup.
 
 - **Run now:** `systemctl --user start dt14-dropbox-mirror.service`
 - **View log / status:** `tail -f ~/.local/share/dt14-backup/dropbox.log` or `systemctl --user status dt14-dropbox-mirror.service`

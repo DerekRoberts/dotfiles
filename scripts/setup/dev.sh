@@ -466,7 +466,12 @@ install_cli_tools() {
         tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.xz"
         tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_darwin_${arch}.tar.gz"
         tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-${uv_arch}-apple-darwin.tar.gz" "uv uvx"
-        tool_job rclone         fetch_gh_release "rclone"         "rclone/rclone"       "rclone-{tag}-osx-${arch}.zip"
+        # CLI only: running containers locally also needs a `podman machine` VM.
+        if [[ "$arch" == "arm64" ]]; then
+            tool_job podman     fetch_gh_release "podman"         "containers/podman"   "podman-remote-release-darwin_arm64.zip"
+        else
+            warn "Skipping podman: upstream publishes no Intel macOS build"
+        fi
         tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_darwin_${arch}.bz2"
     else
         tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
@@ -696,7 +701,8 @@ Usage:
 Options:
   --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
-               docker-compose, shellcheck, actionlint, uv). Skips nvm/podman.
+               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm
+               and the podman socket.
   --help, -h   Show this help
 
 Environment:
@@ -732,7 +738,9 @@ main() {
     wire_git
     install_update_helpers
     install_native_tools
-    configure_dropbox_rclone
+    if is_linux; then
+        configure_dropbox_rclone
+    fi
     configure_restic_backup
     if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
         && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
