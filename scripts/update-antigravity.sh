@@ -38,7 +38,7 @@ else
 
     # Check if we already have this exact build AND the binary exists
     STAMP_FILE="$HOME/.local/share/dotfiles/antigravity.url"
-    if [ -f "$STAMP_FILE" ] && [ -x "$INSTALL_DIR/antigravity" ] && [ "$(cat "$STAMP_FILE")" = "$DOWNLOAD_URL" ]; then
+    if [ -f "$STAMP_FILE" ] && { [ -x "$INSTALL_DIR/antigravity-app" ] || [ -x "$INSTALL_DIR/antigravity" ]; } && [ "$(cat "$STAMP_FILE")" = "$DOWNLOAD_URL" ]; then
         echo "Antigravity hub is already up to date."
         exit 0
     fi

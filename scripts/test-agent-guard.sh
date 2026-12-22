@@ -19,11 +19,223 @@ allow() { expect allow shell "$@"; }
 deny()  { expect deny shell "$@"; }
 
 # Everyday work
-allow 'gh pr create --title "t" --body "b"'
+allow 'gh pr create --title "t" --body "Closes #1"'
 allow 'gh pr edit 12 --body "b"'
 allow 'gh pr view 12'
 allow 'git push -u origin feat/x'
 allow 'git commit -m "docs: explain why gh pr merge is blocked"'
+
+# gh pr create must reference an issue (or opt out explicitly)
+allow 'gh pr create --title t --body "Problem. Closes #12"'
+allow 'gh pr create --title t --body "Fixes #3"'
+allow 'gh pr create --title t --body "Refs: bcgov/nr-fom#7"'
+allow 'gh pr create --title t --body "See https://github.com/o/r/issues/5"'
+allow 'cd /tmp && gh pr create --title t --body "refs #9"'
+allow "gh pr create --title t --body-file - <<'EOF'
+Problem.
+
+Closes #4
+EOF"
+deny  'gh pr create --title t --body b'
+deny  'gh pr create --title t --body "prefs #3"'
+deny  'gh pr create --title t --body "issue #3"'
+deny  'gh pr create --fill'
+allow 'AGENT_GUARD_NO_ISSUE=1 gh pr create --title t --body b'
+printf 'Problem.\n\nRefs #8\n' > "$TMP/body-ref.md"
+printf 'Problem only.\n' > "$TMP/body-none.md"
+allow 'gh pr create --title t --body-file body-ref.md' "$TMP"
+allow "gh pr create --title t -F $TMP/body-ref.md"
+deny  'gh pr create --title t --body-file body-none.md' "$TMP"
+deny  'gh pr create --title t --body-file missing.md' "$TMP"
+allow 'gh pr create --title t --body "o/r#7"'
+deny  'echo "Refs #1" && gh pr create --title t --body b'
+deny  'gh pr create --title t1 --body b1 && gh pr create --title t2 --body "Refs #2"'
+deny  'gh pr create --title t --body "foo" && echo "Refs #1"'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\''
+No ref here.
+EOF
+gh pr create --title t2 --body "Refs #2"'
+allow 'gh pr create --title t --body-file - <<'\''EOF'\''
+Problem.
+
+Closes #4
+EOF
+gh pr view 1'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\''
+Problem.
+
+Closes #4
+EOF
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<-EOF
+	Problem.
+
+	Closes #4
+	EOF
+gh pr merge 1'
+allow 'gh pr create --title t --body-file - <<-EOF
+	Problem.
+
+	Closes #4
+	EOF'
+# Heredoc combined with chained commands must never swallow subsequent guards
+deny  'gh pr create --title t --body-file - <<'\''EOF'\'' && gh pr merge 1
+Problem.
+
+Closes #4
+EOF'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\''; gh pr merge 1
+Problem.
+
+Closes #4
+EOF'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\'' && git push --force
+Refs #1
+EOF'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\'' && echo '\''Refs #1'\''
+No ref here.
+EOF'
+deny  'gh pr create --title t1 --body-file - <<'\''EOF'\'' && gh pr create --title t2 --body '\''Refs #2'\''
+No ref here.
+EOF'
+allow 'gh pr create --title t --body-file - <<'\''EOF'\'' --draft
+Problem.
+
+Closes #4
+EOF'
+allow 'gh pr create --title t --body-file - <<'\''EOF'\'' 2>&1
+Problem.
+
+Closes #4
+EOF'
+allow 'gh pr create --title t --body-file - <<\EOF
+Problem.
+
+Closes #4
+EOF'
+allow 'gh pr create --title t --body "a && b" --body-file - <<'\''EOF'\''
+Problem.
+
+Closes #4
+EOF'
+allow 'gh pr create --title t --body-file - <<'\''EOF'\''
+Mentioning gh pr merge 1 inside PR body prose.
+Closes #4
+EOF'
+deny  'echo "a << b" && gh pr merge 1'
+# Flag parsing must ignore -F / --body-file inside --title or --body values
+allow 'gh pr create --body-file body-ref.md --title "fix -F handling"' "$TMP"
+allow 'gh pr create --body-file body-ref.md --body "see -F flag"' "$TMP"
+deny  'gh pr create --title '\''use --body-file body-ref.md'\'' --body '\''no ref'\''' "$TMP"
+allow "gh pr create --title t -F$TMP/body-ref.md"
+deny  'cat <<<"EOF" && gh pr merge 1'
+deny  'AGENT_GUARD_NO_ISSUE=1 gh pr create --title t --body-file - <<'\''EOF'\'' && gh pr merge 1
+No ref.
+EOF'
+# Multiline quotes, comments, background &, repeated flags, multiple heredocs, --recover
+deny  'gh pr create --title t --body "Closes #1
+line 2" && gh pr merge 1'
+deny  'gh pr create --title t --body '\''Closes #1
+line 2'\''; gh pr merge 1'
+allow 'gh pr create --title t --body "Problem statement
+Closes #1"'
+allow 'gh pr create --title t --body "line 1
+line 2" --body-file body-ref.md' "$TMP"
+deny  'gh pr create --title t --body-file body-ref.md --body-file body-none.md' "$TMP"
+deny  'gh pr create --title t --body-file body-ref.md --body-file - <<'\''EOF'\''
+no ref
+EOF' "$TMP"
+deny  'echo ok # <<EOF
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\'' # see <<END
+Closes #1
+EOF
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<'\''EOF'\'' & gh pr merge 1
+Closes #1
+EOF'
+deny  'gh pr create --title t --body-file - <<'\''A'\'' <<'\''B'\''
+Closes #1
+A
+no ref
+B'
+deny  "gh pr create --title t --recover -F$TMP/body-ref.md --body none"
+# Backslash line continuations
+deny  'gh pr merge 1 \
+--squash'
+deny  'git push \
+--force'
+deny  'gh pr create --title t \
+--body-file body-none.md' "$TMP"
+allow 'gh pr create --title t \
+--body-file body-ref.md' "$TMP"
+deny  "gh pr merge 1\\"
+# Arithmetic shift, double-quoted/continued/empty heredoc delimiters, fd heredocs,
+# # after escaped space, >| clobber, redirect attached to arg, unused heredoc, cd -L
+deny  "echo \$((1 << 2)) && gh pr merge 1"
+deny  'gh pr create --title t --body-file - <<"E\F"
+Closes #1
+E\F
+gh pr merge 1'
+deny  'gh pr create --title t --body-file - <<E\
+F
+Closes #1
+EF
+gh pr merge 1'
+allow 'gh pr create --title t --body-file - <<""
+Closes #1
+
+gh pr view 1'
+allow 'gh pr create --title t --body-file - <<'\''A'\'' 3<<'\''B'\''
+Closes #1
+A
+no ref
+B'
+cp "$TMP/body-ref.md" "$TMP/my #ref.md"
+allow 'gh pr create --title t --body-file my\ #ref.md' "$TMP"
+allow 'gh pr create >|/dev/null --body-file body-ref.md --title t' "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md>/dev/null' "$TMP"
+deny  'gh pr create --title t --body-file body-none.md <<'\''EOF'\''
+Closes #1
+EOF' "$TMP"
+mkdir -p "$TMP/real/nested" && ln -sfn "$TMP/real/nested" "$TMP/link"
+allow 'cd -L -- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'cd -P -- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'echo foo \
+#comment <<EOF
+gh pr merge 1'
+deny  "echo \$(( \$(echo 1; gh pr merge 1) ))"
+deny  "echo \$((1
+gh pr merge 1"
+cp "$TMP/body-ref.md" "$TMP/123"
+allow "gh pr create --title t --body-file '123'>/dev/null" "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md&>/dev/null' "$TMP"
+allow 'gh pr create --title t --body-file body-ref.md&>>/dev/null' "$TMP"
+deny  'gh pr create --title t --body-file - <<'\''A'\'' 00<<'\''B'\''
+Closes #1
+A
+no ref
+B'
+allow $'cd -L\t-- link/.. && gh pr create --title t --body-file body-ref.md' "$TMP"
+mkdir -p "$TMP/cdbase/sub" && cp "$TMP/body-ref.md" "$TMP/cdbase/sub/body-ref.md"
+CDPATH="$TMP/cdbase" expect allow shell 'cd sub && gh pr create --title t --body-file body-ref.md' "$TMP/real"
+deny  'gh issue view https://github.com/o/r/issues/8 && gh pr create --title t --body-file body-none.md' "$TMP"
+cp "$TMP/body-ref.md" "$TMP/body ref.md"
+allow 'gh pr create --title t --body-file "body ref.md"' "$TMP"
+allow "gh pr create --title t -F 'body ref.md'" "$TMP"
+allow 'gh pr create --title t --body-file="body ref.md"' "$TMP"
+mkdir -p "$TMP/sub" && cp "$TMP/body-ref.md" "$TMP/sub/linked.md"
+allow 'cd sub && gh pr create --title t --body-file linked.md' "$TMP"
+deny  'cd sub && gh pr create --title t --body-file body-ref.md' "$TMP"
+deny  'cd sub && cd - && gh pr create --title t --body-file linked.md' "$TMP"
+allow 'cd sub && cd - && gh pr create --title t --body-file body-ref.md' "$TMP"
+allow 'cd -P -- sub && gh pr create --title t --body-file linked.md' "$TMP"
+allow 'cd  "sub" && gh pr create --title t --body-file linked.md' "$TMP"
+allow 'cd -P -- "sub" && gh pr create --title t --body-file linked.md' "$TMP"
+deny  'gh pr create --title t --body "https://example.com/foo/bar#1"'
+deny  "gh issue create --title t -F $TMP/body-ref.md && gh pr create --title t --body b"
+mkdir -p "$TMP/home" && cp "$TMP/body-ref.md" "$TMP/home/b.md"
+HOME="$TMP/home" expect allow shell 'gh pr create --title t --body-file ~/b.md'
 
 # Merging
 deny  'gh pr merge 12 --squash'
@@ -131,7 +343,7 @@ allow 'gh api repos/o/r/branches/main/protection'
 allow 'gh repo view o/r'
 
 # Crunchy: contributions and issue transfers allowed
-allow 'gh pr create -R bcgov/action-crunchy --title t --body b'
+allow 'gh pr create -R bcgov/action-crunchy --title t --body "Refs #1"'
 allow 'git push' "$HOME/Repos/action-crunchy"
 allow 'cd ~/Repos/action-crunchy && git commit -m x'
 allow 'git commit -m x -- crunchy/file' "$HOME/Repos/actions-openshift"
