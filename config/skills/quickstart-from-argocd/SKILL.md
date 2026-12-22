@@ -57,7 +57,7 @@ Migrate a legacy OpenShift application—historically wired with in-cluster `Bui
 - **Follow Project Standards**:
   - Workflows maintain `permissions: {}` as top-level baseline and define least-privilege permissions on each job (`contents: read` for checkout, `packages: write` for GHCR publishing/retagging, `security-events: write` for SARIF uploads, `pull-requests: write` or `issues: write` for commenting and notifications).
   - Pin actions to full 40-character commit SHAs with trailing version tags.
-  - Pin runner environments to explicit supported LTS versions (e.g. `ubuntu-24.04` or `ubuntu-slim`).
+  - Pin runner environments to explicit supported LTS versions (e.g. `ubuntu-26.04` or `ubuntu-slim`).
   - Report through standard required check names (`Validate Results`, `Analysis Results`, `PR Results`, `Merge Results`, `Release Results`).
 
 ---
