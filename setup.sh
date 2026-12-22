@@ -8,6 +8,17 @@
 
 set -euo pipefail
 
+# ── macOS prerequisite: Xcode Command Line Tools ─────────────────────────────
+# /usr/bin/git, make and the compilers are stubs until the CLT are installed,
+# so the clone below and every later git call would fail.
+
+if [[ "$(uname -s)" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
+    echo "Xcode Command Line Tools are required (git, make, compilers)."
+    xcode-select --install 2>/dev/null || true
+    echo "Finish the installer dialog, then re-run this setup."
+    exit 1
+fi
+
 # ── Bootstrap: self-location or curl/pipe clone ──────────────────────────────
 
 SETUP_PATH="$(readlink -f "${BASH_SOURCE[0]:-}" 2>/dev/null || true)"
@@ -44,6 +55,7 @@ Default (no flags): full dev stack, same as --dev.
 Options:
   --dev       Full developer stack: Node LTS, CLI tools, Chrome, VLC, Yakuake, Insync,
               Antigravity hub, Cursor, Grok Bot, oc, Ponytail, GitHub MCP, and repositories
+              (macOS: CLI tools, Python and podman-compose via uv, Podman + VM, repositories)
   --desktop   Minimal desktop essentials: Chrome, VLC, and Insync
   --ai        Configure AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --help, -h  Show this help
@@ -106,6 +118,8 @@ if is_linux; then
     if firewall_needs_hardening; then
         SUDO_REASONS+=("set default firewalld zone to public (with kdeconnect, without ssh)")
     fi
+elif [[ "$PROFILE" == "dev" ]] && podman_pkg_supported && ! podman_pkg_installed; then
+    SUDO_REASONS+=("install Podman from Red Hat's signed .pkg to /opt/podman")
 fi
 if [[ "${#SUDO_REASONS[@]}" -gt 0 ]]; then
     echo "Prompting for sudo to:"

@@ -17,6 +17,18 @@ arch_name() {
     esac
 }
 
+# ── macOS Podman ─────────────────────────────────────────────────────────────
+#
+# Podman's macOS VM stack (gvproxy, vfkit, krunkit) needs binaries signed with
+# hypervisor entitlements. Upstream only ships those signed inside its
+# notarized .pkg, which installs to /opt/podman, so that is the one macOS tool
+# installed outside $HOME. Apple Silicon only: upstream ships no Intel build.
+
+PODMAN_PKG_BIN="/opt/podman/bin/podman"
+
+podman_pkg_supported() { is_macos && [[ "$(arch_name)" == "arm64" ]]; }
+podman_pkg_installed() { [[ -x "$PODMAN_PKG_BIN" ]]; }
+
 # ── Output ───────────────────────────────────────────────────────────────────
 
 info()    { echo "  → $*"; }

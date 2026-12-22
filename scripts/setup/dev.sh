@@ -455,12 +455,6 @@ install_cli_tools() {
         tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.gz"
         tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_darwin_${arch}.tar.gz"
         tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-${uv_arch}-apple-darwin.tar.gz" "uv uvx"
-        # CLI only: running containers locally also needs a `podman machine` VM.
-        if [[ "$arch" == "arm64" ]]; then
-            tool_job podman     fetch_gh_release "podman"         "podman-container-tools/podman" "podman-remote-release-darwin_arm64.zip"
-        else
-            warn "Skipping podman: upstream publishes no Intel macOS build"
-        fi
     else
         tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
         tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_linux_amd64.tar.gz"
@@ -476,11 +470,148 @@ install_cli_tools() {
     tool_job helm           install_helm
     wait_steps || failed=1
 
-    # Clean up legacy podman-compose python wrapper script
-    if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" ]]; then
+    # Clean up legacy podman-compose python wrapper script. A symlink is the
+    # uv-managed tool (macOS), not the old wrapper, so leave that alone.
+    if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" && ! -L "$BIN_DIR/podman-compose" ]]; then
         rm -f "$BIN_DIR/podman-compose"
     fi
+
+    # Sequential, not tool_job: the pkg may prompt for sudo, and the uv steps
+    # need the uv binary the jobs above just installed.
+    if is_macos; then
+        install_podman_pkg || failed=1
+        install_uv_python || failed=1
+        install_podman_compose || failed=1
+    fi
     return "$failed"
+}
+
+# ── macOS: Podman, Python & podman-compose ───────────────────────────────────
+
+PODMAN_REPO="podman-container-tools/podman"
+# Team ID on Red Hat's "Developer ID Installer" certificate.
+PODMAN_PKG_TEAM_ID="HYSCB8KRL2"
+
+# Install or upgrade Podman from Red Hat's notarized .pkg (see lib.sh for why
+# this is not a ~/.local install). Refuses any pkg that Gatekeeper does not
+# accept as signed by Red Hat's installer certificate.
+install_podman_pkg() {
+    if ! podman_pkg_supported; then
+        warn "Skipping podman: upstream publishes no Intel macOS build"
+        return 0
+    fi
+
+    # Earlier versions of this script put the remote-only CLI in ~/.local/bin,
+    # where it shadows /opt/podman/bin/podman and drifts from the VM helpers.
+    # Only remove it when our own stamp proves we put it there.
+    local legacy_stamp="$HOME/.local/share/dotfiles/podman.tag"
+    if [[ -f "$legacy_stamp" ]]; then
+        rm -f "$BIN_DIR/podman" "$legacy_stamp"
+        info "Removed legacy ~/.local/bin/podman (replaced by /opt/podman)"
+    fi
+
+    if podman_pkg_installed && [[ "${UPDATE:-0}" -eq 0 ]]; then
+        success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
+        return 0
+    fi
+
+    local tag current=""
+    if ! tag="$(gh_latest_tag "$PODMAN_REPO")"; then
+        warn "Could not resolve latest release tag for $PODMAN_REPO"
+        return 1
+    fi
+    if podman_pkg_installed; then
+        current="v$("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}')"
+        if [[ "$current" == "$tag" ]]; then
+            success "podman is up to date ($tag)"
+            return 0
+        fi
+    fi
+
+    # updown runs unattended: don't hang on a password prompt.
+    if ! sudo -n true 2>/dev/null && [[ ! -t 0 ]]; then
+        if podman_pkg_installed; then
+            warn "podman $current → $tag needs sudo; re-run setup.sh or dev.sh --tools in a terminal"
+            return 0
+        fi
+        warn "podman install needs sudo; re-run setup.sh in a terminal"
+        return 1
+    fi
+
+    info "Downloading podman ($tag)..."
+    local url tmp_dir rc=0 assessment
+    url="https://github.com/$PODMAN_REPO/releases/download/${tag}/podman-installer-macos-arm64.pkg"
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/podman-pkg.XXXXXX")"
+    if ! curl "${GH_CURL_FILE[@]}" --max-time 600 "$url" -o "$tmp_dir/podman.pkg"; then
+        warn "Failed to download $url"
+        rc=1
+    elif ! assessment="$(spctl --assess --type install -vv "$tmp_dir/podman.pkg" 2>&1)" \
+        || [[ "$assessment" != *"Developer ID Installer: Red Hat, Inc. (${PODMAN_PKG_TEAM_ID})"* ]]; then
+        warn "podman.pkg is not signed by Red Hat (${PODMAN_PKG_TEAM_ID}) — refusing to install"
+        rc=1
+    elif ! sudo installer -pkg "$tmp_dir/podman.pkg" -target / >/dev/null; then
+        warn "podman .pkg install failed"
+        rc=1
+    else
+        success "podman installed ($tag) → /opt/podman"
+    fi
+    rm -rf "$tmp_dir"
+    return "$rc"
+}
+
+# A uv-managed CPython as the default `python`/`python3` in ~/.local/bin, ahead
+# of the Command Line Tools' stub on PATH. UPDATE=1 moves it to the newest patch.
+install_uv_python() {
+    local uv="$BIN_DIR/uv"
+    if [[ ! -x "$uv" ]]; then
+        warn "uv missing — skipping Python"
+        return 1
+    fi
+    if ! "$uv" python install --default --quiet; then
+        warn "uv python install failed"
+        return 1
+    fi
+    if [[ "${UPDATE:-0}" -eq 1 ]]; then
+        "$uv" python upgrade --quiet || warn "uv python upgrade failed"
+    fi
+    success "Python $("$BIN_DIR/python3" --version 2>/dev/null | awk '{print $2}') (uv) → $BIN_DIR/python3"
+}
+
+# podman-compose as a uv tool (its own venv; executable linked into ~/.local/bin).
+install_podman_compose() {
+    local uv="$BIN_DIR/uv"
+    if [[ ! -x "$uv" ]]; then
+        warn "uv missing — skipping podman-compose"
+        return 1
+    fi
+    if grep -q '^podman-compose ' < <("$uv" tool list 2>/dev/null); then
+        if [[ "${UPDATE:-0}" -eq 1 ]]; then
+            "$uv" tool upgrade --quiet podman-compose || { warn "podman-compose upgrade failed"; return 1; }
+        fi
+    elif ! "$uv" tool install --quiet podman-compose; then
+        warn "podman-compose install failed"
+        return 1
+    fi
+    success "podman-compose $("$uv" tool list 2>/dev/null | awk '$1 == "podman-compose" {print $2}') (uv tool)"
+}
+
+# Containers on macOS run in a Linux VM. Create and start the default one when
+# no machine exists yet; never touch an existing machine. Full setup only (not
+# --tools): the first init pulls a ~1 GB image.
+ensure_podman_machine() {
+    podman_pkg_installed || return 0
+    local machines
+    machines="$("$PODMAN_PKG_BIN" machine list --quiet 2>/dev/null || true)"
+    if [[ -n "$machines" ]]; then
+        info "podman machine already exists: $(echo "$machines" | tr '\n' ' ')"
+        return 0
+    fi
+    info "Creating and starting the default podman machine (downloads the VM image)..."
+    if "$PODMAN_PKG_BIN" machine init --now; then
+        success "podman machine running"
+    else
+        warn "podman machine init failed (retry: podman machine init --now)"
+    fi
 }
 
 
@@ -488,8 +619,10 @@ install_native_tools() {
     section "Native Dev Tools & Toolchains"
     install_cli_tools || true
 
-    # Podman socket
-    if command -v systemctl &>/dev/null; then
+    # Podman socket (Linux) or VM (macOS)
+    if is_macos; then
+        ensure_podman_machine
+    elif command -v systemctl &>/dev/null; then
         if systemctl --user is-active podman.socket &>/dev/null; then
             info "podman.socket is already active"
         else
@@ -689,8 +822,9 @@ Usage:
 Options:
   --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
-               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm
-               and the podman socket.
+               docker-compose, shellcheck, actionlint, uv, and more; on macOS
+               also Podman, uv Python and podman-compose). Skips nvm and the
+               podman socket/machine.
   --help, -h   Show this help
 
 Environment:
