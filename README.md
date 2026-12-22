@@ -32,6 +32,8 @@ source ~/.bashrc
 source ~/.bashrc
 ```
 
+**macOS:** these dotfiles configure bash, but the default login shell is zsh. Run `chsh -s /bin/bash` and restart the terminal instead of sourcing `~/.bashrc`.
+
 ## Profiles & Presets
 
 ```bash
@@ -139,6 +141,8 @@ Linux only: on macOS, setup installs neither `rclone` nor the Dropbox backup.
 ## Offline Media Backup (`restic`)
 
 In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/`, prompts on first run to create `~/.config/restic/password` (`chmod 600`) and mark any attached `DT14-BACKUP-*` drive with `.dt14-backup-target`, and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
+
+Linux only: on macOS, setup installs neither `restic` nor the media backup.
 
 Save a copy of your `~/.config/restic/password` passphrase in your password manager, label each target drive `DT14-BACKUP` (11-char exFAT max) or `DT14-BACKUP-SD` / `DT14-BACKUP-A` / `DT14-BACKUP-B` (`ext4`), and run the initial backup when ready (`~/.local/bin/dt14-backup --all-media` or `systemctl --user start --no-block dt14-media-backup.service`).
 

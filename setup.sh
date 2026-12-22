@@ -150,7 +150,12 @@ fi
 
 echo ""
 echo "✅ Setup complete!"
-echo "   Run: source ~/.bashrc   (or restart terminal)"
+if is_macos && [[ "${SHELL##*/}" != "bash" ]]; then
+    echo "   These dotfiles configure bash, but your login shell is ${SHELL:-unknown}."
+    echo "   Run: chsh -s /bin/bash   (then restart terminal)"
+else
+    echo "   Run: source ~/.bashrc   (or restart terminal)"
+fi
 if is_linux && [[ -f "$DOTFILES_DIR/scripts/tpm-enroll.sh" ]]; then
     echo "   Optional: To enable TPM 2.0 LUKS auto-unlock, run:"
     echo "             $DOTFILES_DIR/scripts/tpm-enroll.sh"

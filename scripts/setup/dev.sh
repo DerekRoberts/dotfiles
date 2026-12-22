@@ -176,7 +176,7 @@ asset_name_from_pattern() {
 }
 
 is_archive_asset() {
-    [[ "$1" =~ \.(tar\.gz|tgz|tar\.xz|txz|zip|bz2)$ ]]
+    [[ "$1" =~ \.(tar\.gz|tgz|zip|bz2)$ ]]
 }
 
 # Final URL after /releases/latest redirect, e.g. .../releases/tag/v2.98.0
@@ -280,8 +280,6 @@ fetch_tarball_bins() {
         tmp_file="$tmp_dir/asset.zip"
     elif [[ "$url" == *.bz2 ]]; then
         tmp_file="$tmp_dir/asset.bz2"
-    elif [[ "$url" == *.tar.xz || "$url" == *.txz ]]; then
-        tmp_file="$tmp_dir/asset.tar.xz"
     else
         tmp_file="$tmp_dir/asset.tar.gz"
     fi
@@ -298,7 +296,7 @@ fetch_tarball_bins() {
     elif [[ "$url" == *.bz2 ]] && ! bzip2 -dc "$tmp_file" > "$tmp_dir/$1"; then
         warn "Failed to extract $url"
         rc=1
-    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
+    elif [[ "$url" != *.zip && "$url" != *.bz2 ]] && ! tar -xzf "$tmp_file" -C "$tmp_dir" --no-same-owner; then
         warn "Failed to extract $url"
         rc=1
     elif ! install_bins_from_dir "$tmp_dir" "$@"; then
@@ -336,19 +334,11 @@ fetch_raw_bin() {
 OC_MIRROR="https://mirror.openshift.com/pub/openshift-v4/clients/ocp"
 
 install_oc() {
-    local asset arch
-    arch="$(arch_name)"
+    local asset="openshift-client-linux.tar.gz"
     if is_macos; then
-        if [[ "$arch" == "arm64" ]]; then
+        asset="openshift-client-mac.tar.gz"
+        if [[ "$(arch_name)" == "arm64" ]]; then
             asset="openshift-client-mac-arm64.tar.gz"
-        else
-            asset="openshift-client-mac.tar.gz"
-        fi
-    else
-        if [[ "$arch" == "arm64" ]]; then
-            asset="openshift-client-linux-arm64.tar.gz"
-        else
-            asset="openshift-client-linux.tar.gz"
         fi
     fi
     local target="${OC_VERSION:-latest}"
@@ -407,12 +397,11 @@ install_helm() {
         return 0
     fi
 
-    local os_slug="linux" arch
-    arch="$(arch_name)"
+    local platform="linux-amd64"
     if is_macos; then
-        os_slug="darwin"
+        platform="darwin-$(arch_name)"
     fi
-    local asset="helm-${target}-${os_slug}-${arch}.tar.gz"
+    local asset="helm-${target}-${platform}.tar.gz"
     local sums EXPECTED_SHA256
     sums="$(curl "${GH_CURL_META[@]}" "$HELM_MIRROR/${asset}.sha256sum")" || sums=""
     EXPECTED_SHA256="$(awk -v a="$asset" '$2 == a {print $1; exit}' <<< "$sums")"
@@ -463,16 +452,15 @@ install_cli_tools() {
         tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_macOS_${arch}.zip"
         tool_job gitleaks       fetch_gh_release "gitleaks"       "gitleaks/gitleaks"   "gitleaks_{ver}_darwin_${gl_arch}.tar.gz"
         tool_job docker-compose fetch_gh_release "docker-compose" "docker/compose"      "docker-compose-darwin-${uv_arch}"
-        tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.xz"
+        tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.gz"
         tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_darwin_${arch}.tar.gz"
         tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-${uv_arch}-apple-darwin.tar.gz" "uv uvx"
         # CLI only: running containers locally also needs a `podman machine` VM.
         if [[ "$arch" == "arm64" ]]; then
-            tool_job podman     fetch_gh_release "podman"         "containers/podman"   "podman-remote-release-darwin_arm64.zip"
+            tool_job podman     fetch_gh_release "podman"         "podman-container-tools/podman" "podman-remote-release-darwin_arm64.zip"
         else
             warn "Skipping podman: upstream publishes no Intel macOS build"
         fi
-        tool_job restic         fetch_gh_release "restic"         "restic/restic"       "restic_{ver}_darwin_${arch}.bz2"
     else
         tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
         tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_linux_amd64.tar.gz"
@@ -740,8 +728,8 @@ main() {
     install_native_tools
     if is_linux; then
         configure_dropbox_rclone
+        configure_restic_backup
     fi
-    configure_restic_backup
     if [[ -x "$HOME/.local/bin/dt14-dropbox-backup" && -x "$HOME/.local/bin/rclone" ]] \
         && [[ -f "$HOME/.config/systemd/user/dt14-dropbox-mirror.timer" ]] \
         && command -v systemctl &>/dev/null; then
