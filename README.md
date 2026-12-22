@@ -32,6 +32,8 @@ source ~/.bashrc
 source ~/.bashrc
 ```
 
+**macOS:** these dotfiles configure bash, but the default login shell is zsh. Run `chsh -s /bin/bash` and restart the terminal instead of sourcing `~/.bashrc`.
+
 ## Profiles & Presets
 
 ```bash
@@ -48,7 +50,7 @@ source ~/.bashrc
 | **Essential Desktop Apps** (Chrome, VLC, Insync) | ✅ | ✅ |
 | **Git Setup & SSH Commit Signing** (`git-setup.sh`) | ❌ *(Untouched)* | ✅ |
 | **Global Git Hooks (gitleaks secret scanning)** | ❌ | ✅ |
-| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`) | ❌ | ✅ |
+| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus the `podman` CLI on Apple Silicon Macs) | ❌ | ✅ |
 | **Node.js LTS** (via NVM) | ❌ | ✅ |
 | **AI Assistants & Prompt Rules** (Cursor, Grok Bot, Antigravity Hub, Ponytail) | ❌ | ✅ |
 | **Drop-Down Terminal** (Yakuake) | ❌ | ✅ |
@@ -129,6 +131,8 @@ Two other deliberate trade-offs:
 
 In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup` to `~/.local/bin/`, prompts to authorize the `dropbox:` remote (`rclone config create dropbox dropbox`), and enables `dt14-dropbox-mirror.timer` (every 2 hours, `Persistent=true`).
 
+Linux only: on macOS, setup installs neither `rclone` nor the Dropbox backup.
+
 - **Run now:** `systemctl --user start dt14-dropbox-mirror.service`
 - **View log / status:** `tail -f ~/.local/share/dt14-backup/dropbox.log` or `systemctl --user status dt14-dropbox-mirror.service`
 - **Live transfer progress:** `~/.local/bin/rclone sync ~/Documents dropbox:dt14-documents -P --exclude ".DS_Store"`
@@ -137,6 +141,8 @@ In `--dev` (default) mode, `setup.sh` installs `rclone` and `dt14-dropbox-backup
 ## Offline Media Backup (`restic`)
 
 In `--dev` (default) mode, `setup.sh` installs `restic` and `dt14-backup` to `~/.local/bin/`, prompts on first run to create `~/.config/restic/password` (`chmod 600`) and mark any attached `DT14-BACKUP-*` drive with `.dt14-backup-target`, and enables `dt14-media-backup.timer` (daily at `02:00`, `Persistent=true`). No `rpm-ostree` layering or `sudo` is required (`udisksctl` handles unprivileged mounting when an active user polkit session is present; the user systemd timer fires during an active login session and catches missed runs on next login).
+
+Linux only: on macOS, setup installs neither `restic` nor the media backup.
 
 Save a copy of your `~/.config/restic/password` passphrase in your password manager, label each target drive `DT14-BACKUP` (11-char exFAT max) or `DT14-BACKUP-SD` / `DT14-BACKUP-A` / `DT14-BACKUP-B` (`ext4`), and run the initial backup when ready (`~/.local/bin/dt14-backup --all-media` or `systemctl --user start --no-block dt14-media-backup.service`).
 

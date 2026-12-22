@@ -4,6 +4,19 @@
 #   # shellcheck source=scripts/lib.sh
 #   . "$DOTFILES_DIR/scripts/lib.sh"
 
+# ── OS & Arch Detection ──────────────────────────────────────────────────────
+
+is_macos() { [[ "$(uname -s)" == "Darwin" ]]; }
+is_linux() { [[ "$(uname -s)" == "Linux" ]]; }
+
+arch_name() {
+    case "$(uname -m)" in
+        arm64|aarch64) echo "arm64" ;;
+        x86_64|amd64)  echo "amd64" ;;
+        *)             uname -m ;;
+    esac
+}
+
 # ── Output ───────────────────────────────────────────────────────────────────
 
 info()    { echo "  → $*"; }
@@ -67,12 +80,21 @@ require_url_prefix() {
     [[ -n "$url" && "$url" == "$prefix"* ]]
 }
 
+# Compute sha256 hex digest portably (sha256sum on Linux, shasum -a 256 on macOS).
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | cut -d' ' -f1
+    else
+        shasum -a 256 "$1" | cut -d' ' -f1
+    fi
+}
+
 # Verify a file against an expected sha256. Worth doing wherever upstream
 # publishes one; most vendors used here don't, so callers pass it when they can.
 verify_sha256() {
     local file="$1" expected="$2" actual
     [[ -n "$expected" ]] || return 1
-    actual="$(sha256sum "$file" | cut -d' ' -f1)" || return 1
+    actual="$(sha256_file "$file")" || return 1
     [[ "$actual" == "$expected" ]]
 }
 
@@ -141,7 +163,7 @@ stage_grok_bot_appimage() {
         return 0
     fi
     if [[ -n "$src" ]]; then
-        actual="$(sha256sum "$src" | cut -d' ' -f1)" || return 1
+        actual="$(sha256_file "$src")" || return 1
         if [[ -x "$dest" && -f "$stamp" && "$(<"$stamp")" == "$actual" ]]; then
             return 0
         fi
@@ -296,7 +318,11 @@ rotate_logs() {
 stamp_lines() {
     local line
     while IFS= read -r line || [[ -n "$line" ]]; do
-        printf '%(%Y-%m-%dT%H:%M:%S%z)T %s\n' -1 "$line" || true
+        if [[ "${BASH_VERSINFO[0]:-0}" -ge 4 ]]; then
+            printf '%(%Y-%m-%dT%H:%M:%S%z)T %s\n' -1 "$line" || true
+        else
+            printf '%s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$line" || true
+        fi
     done
 }
 

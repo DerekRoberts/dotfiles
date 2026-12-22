@@ -2,9 +2,11 @@
 
 # Git Prompt and Helpers
 set_git_prompt() {
-    local lines
+    local lines=() line
     # Query git once for both branch name and status counts
-    mapfile -t lines < <(git status --porcelain -b 2>/dev/null)
+    while IFS= read -r line; do
+        lines+=("$line")
+    done < <(git status --porcelain -b 2>/dev/null)
     
     # If array is empty, we are not in a git repo
     if [ ${#lines[@]} -eq 0 ]; then
@@ -58,6 +60,12 @@ shopt -s histappend
 
 # Environment
 export EDITOR=nano
+if [ -d "/opt/homebrew/bin" ]; then
+    case ":$PATH:" in
+        *":/opt/homebrew/bin:"*) ;;
+        *) PATH="/opt/homebrew/bin:/opt/homebrew/sbin:$PATH" ;;
+    esac
+fi
 if [ -d "$HOME/.local/bin" ]; then
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
@@ -74,7 +82,11 @@ fi
 
 # Aliases - Navigation & General
 alias repos='cd ~/Repos'
-alias ls='ls --color=auto'
+if ls --color=auto /dev/null >/dev/null 2>&1; then
+    alias ls='ls --color=auto'
+else
+    alias ls='ls -G'
+fi
 alias ll="ls -alF"
 alias grep='grep --color=auto'
 
@@ -109,7 +121,11 @@ gprune() {
     fi
     git switch main && git pull --ff-only --no-tags && git fetch --prune --no-tags || return
     # Branches checked out in a worktree (+) stay protected for this run.
-    git branch -vv | grep ": gone]" | grep -v "^+" | awk '{sub(/^[+* ]+/, ""); print $1}' | xargs -r git branch -D || return
+    local gone_branches
+    gone_branches="$(git branch -vv | grep ": gone]" | grep -v "^+" | awk '{sub(/^[+* ]+/, ""); print $1}')"
+    if [ -n "$gone_branches" ]; then
+        printf '%s\n' "$gone_branches" | xargs git branch -D || return
+    fi
     # Remove every linked worktree without forcing; report each and continue past failures.
     while IFS= read -r -d '' line || [ -n "${line:-}" ]; do
         case $line in

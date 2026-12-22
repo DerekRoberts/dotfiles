@@ -84,14 +84,19 @@ open_log() {
     rotate_logs "$UPDOWN_LOG" 5 2>/dev/null || true
     : > "$UPDOWN_LOG" 2>/dev/null || return 1
     # One writer stamps lines into the file. Console stdout and stderr each
-    # go through their own tee, so the console stays as it was. tee -p keeps
-    # writing to the console if the log side goes away.
-    exec {CONSOLE_OUT}>&1 {CONSOLE_ERR}>&2
-    exec {LOG_FD}> >(set +e; stamp_lines >> "$UPDOWN_LOG" 2>/dev/null; cat > /dev/null)
+    # go through their own tee, so the console stays as it was. tee -p (GNU)
+    # keeps writing to the console if the log side goes away; BSD tee lacks -p.
+    local -a tee_cmd=(tee)
+    if tee -p </dev/null >/dev/null 2>&1; then
+        tee_cmd+=(-p)
+    fi
+    exec 3>&1 4>&2
+    exec 5> >(set +e; stamp_lines >> "$UPDOWN_LOG" 2>/dev/null; cat > /dev/null)
     LOG_PIDS+=("$!")
-    exec > >(tee -p "/dev/fd/$LOG_FD" 2>/dev/null)
+    LOG_FD=5
+    exec > >("${tee_cmd[@]}" /dev/fd/5 2>/dev/null)
     LOG_PIDS+=("$!")
-    exec 2> >(tee -p "/dev/fd/$LOG_FD" 1>&"$CONSOLE_ERR" 2>/dev/null)
+    exec 2> >("${tee_cmd[@]}" /dev/fd/5 1>&4 2>/dev/null)
     LOG_PIDS+=("$!")
 }
 
@@ -100,8 +105,8 @@ open_log() {
 close_log() {
     local pid i
     [[ -n "$LOG_FD" ]] || return 0
-    exec 1>&"$CONSOLE_OUT" 2>&"$CONSOLE_ERR"
-    exec {LOG_FD}>&-
+    exec 1>&3 2>&4
+    exec 3>&- 4>&- 5>&-
     LOG_FD=""
     for pid in "${LOG_PIDS[@]}"; do
         # Bounded wait: a stuck writer must not hold up shutdown.
@@ -273,18 +278,22 @@ bg_step() {
 
 # rpm-ostree first and alone: it is the slowest step and the only system-level
 # transaction, so nothing else competes with it.
-timed_step rpm-ostree step_rpm_ostree
+if is_linux; then
+    timed_step rpm-ostree step_rpm_ostree
+fi
 
 # Everything below is independent: each step writes only its own files, and no
 # two share a package manager (flatpak --user and --system use separate
 # installations).
 info "Running update steps in parallel..."
 PARALLEL_START="$(date +%s)"
-bg_step flatpak-user   step_flatpak_user
-bg_step flatpak-system step_flatpak_system
-bg_step antigravity    step_antigravity
-bg_step cursor         step_cursor
-bg_step grok           step_grok
+if is_linux; then
+    bg_step flatpak-user   step_flatpak_user
+    bg_step flatpak-system step_flatpak_system
+    bg_step antigravity    step_antigravity
+    bg_step cursor         step_cursor
+    bg_step grok           step_grok
+fi
 bg_step tools          step_tools
 if ! wait_steps; then
     warn "One or more update steps failed"
@@ -293,7 +302,9 @@ fi
 info "⏱ parallel steps: $(( $(date +%s) - PARALLEL_START ))s"
 
 # After everything, so it relabels whatever the steps installed.
-timed_step restorecon step_restorecon
+if is_linux; then
+    timed_step restorecon step_restorecon
+fi
 
 # ── 9. Shutdown ──────────────────────────────────────────────────────────────
 
@@ -309,5 +320,9 @@ close_log
 
 if [[ "$SHUTDOWN" -eq 1 ]]; then
     sleep 3
-    systemctl poweroff
+    if is_macos; then
+        sudo shutdown -h now
+    else
+        systemctl poweroff
+    fi
 fi
