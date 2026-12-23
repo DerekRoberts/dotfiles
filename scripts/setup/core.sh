@@ -290,7 +290,7 @@ set_macos_login_shell() {
 # Warp drives zsh with its own bootstrap, so it is skipped too.
 # DOTFILES_STAY_ZSH=1 opts out for one shell.
 wire_zsh_handoff() {
-    local zdotdir zshrc dir tmp mode="" begins ends
+    local zdotdir zshrc dir tmp mode=""
     local begin='# >>> dotfiles: zsh -> bash handoff >>>'
     local end='# <<< dotfiles: zsh -> bash handoff <<<'
 
@@ -308,11 +308,14 @@ wire_zsh_handoff() {
     dir="$(dirname "$zshrc")"
     if [[ -f "$zshrc" ]]; then
         mode="$(stat -f '%Lp' "$zshrc" 2>/dev/null || true)"
-        begins="$(grep -cxF -- "$begin" "$zshrc" || true)"
-        ends="$(grep -cxF -- "$end" "$zshrc" || true)"
-        # An unclosed block would make the filter below drop the rest of the file.
-        if [[ "$begins" != "$ends" ]]; then
-            warn "$zshrc has an unmatched dotfiles handoff marker — fix it by hand; left unchanged"
+        # Markers must pair up in order (begin, end, begin, end...). An unclosed,
+        # reversed or nested block would make the filter below drop the rest of
+        # the file.
+        if ! awk -v b="$begin" -v e="$end" '
+            $0 == b { if (open) bad = 1; open = 1 }
+            $0 == e { if (!open) bad = 1; open = 0 }
+            END { exit (bad || open) }' "$zshrc"; then
+            warn "$zshrc has unpaired or out-of-order dotfiles handoff markers — fix it by hand; left unchanged"
             return 0
         fi
     elif ! touch "$zshrc" 2>/dev/null; then
