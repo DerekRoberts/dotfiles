@@ -534,7 +534,7 @@ setup_podman_helpers() {
         vm_helper=vfkit
     fi
     for f in "${candidates[@]}"; do
-        if [[ "$f" != "$conf" ]] && grep -qs '^[[:space:]]*helper_binaries_dir' "$f"; then
+        if [[ "$f" != "$conf" ]] && grep -Eqs '^[[:space:]]*["'"'"']?helper_binaries_dir["'"'"']?[[:space:]]*=' "$f"; then
             user_conf="$f"
             break
         fi
@@ -629,9 +629,15 @@ setup_podman_machine() {
         return 0
     fi
 
-    name="$(awk '$2 == "true" { sub(/\*$/, "", $1); print $1; exit }' <<< "$list")"
+    # The machine marked default; else the only one, else podman's default
+    # name. Default may be unmarked when the default connection is rootful.
+    name="$(awk '{ sub(/\*$/, "", $1) } $2 == "true" { print $1; exit }' <<< "$list")"
     if [[ -z "$name" ]]; then
-        warn "No default podman machine; skipping memory check"
+        name="$(awk '{ sub(/\*$/, "", $1); n++; last = $1; if ($1 == "podman-machine-default") pmd = 1 }
+            END { if (n == 1) print last; else if (pmd) print "podman-machine-default" }' <<< "$list")"
+    fi
+    if [[ -z "$name" ]]; then
+        warn "No default podman machine among several; skipping memory check"
         return 0
     fi
 
