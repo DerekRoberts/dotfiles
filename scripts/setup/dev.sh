@@ -508,6 +508,18 @@ setup_podman_machine() {
             break
         fi
     done
+
+    # The pkg's dir is not on podman's search path; a drop-in leaves any
+    # existing containers.conf alone. helper_binaries_dir replaces podman's
+    # search list, so remove our drop-in whenever the pkg's helpers are not
+    # the ones in use, including when none are found.
+    local conf_dir="$HOME/.config/containers/containers.conf.d"
+    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
+    if [[ "$helper_dir" != "$PODMAN_PKG_HELPER_DIR" && -f "$conf" ]]; then
+        rm -f "$conf"
+        info "Removed podman helper_binaries_dir drop-in ($PODMAN_PKG_HELPER_DIR helpers not in use)"
+    fi
+
     if [[ -z "$helper_dir" ]]; then
         if [[ "$(arch_name)" == "arm64" ]]; then
             warn "podman machine helpers (gvproxy, krunkit or vfkit) not found: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases, then re-run; skipping VM setup"
@@ -517,15 +529,6 @@ setup_podman_machine() {
         return 0
     fi
 
-    # The pkg's dir is not on podman's search path; a drop-in leaves any
-    # existing containers.conf alone. helper_binaries_dir replaces podman's
-    # search list, so remove our drop-in when the helpers live elsewhere.
-    local conf_dir="$HOME/.config/containers/containers.conf.d"
-    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
-    if [[ "$helper_dir" != "$PODMAN_PKG_HELPER_DIR" && -f "$conf" ]]; then
-        rm -f "$conf"
-        info "Removed podman helper_binaries_dir drop-in (helpers found in $helper_dir)"
-    fi
     if [[ "$helper_dir" == "$PODMAN_PKG_HELPER_DIR" ]]; then
         local want tmp
         want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
@@ -546,7 +549,7 @@ setup_podman_machine() {
         return 0
     fi
     target_mib=$(( host_bytes / 1048576 / 2 ))
-    if (( target_mib > PODMAN_MACHINE_MEMORY_MIB )); then
+    if (( target_mib >= PODMAN_MACHINE_MEMORY_MIB )); then
         target_mib=$PODMAN_MACHINE_MEMORY_MIB
     else
         warn "Host has $(( host_bytes / 1048576 )) MiB; capping podman machine at ${target_mib} MiB (below the ${PODMAN_MACHINE_MEMORY_MIB} MiB wanted for C++ builds)"
@@ -803,8 +806,8 @@ Usage:
 Options:
   --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
-               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm
-               and the podman socket.
+               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm,
+               the podman socket and macOS podman machine setup.
   --help, -h   Show this help
 
 Environment:
