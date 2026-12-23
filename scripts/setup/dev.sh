@@ -495,8 +495,9 @@ PODMAN_MACHINE_MEMORY_MIB=8192
 # True if podman's default search path has helper $1. Podman looks each helper
 # up on its own, so helpers may sit in different dirs.
 podman_default_helper() {
-    local dir
-    for dir in "$(dirname "$(command -v podman)")/../libexec/podman" \
+    local bindir dir
+    bindir="$(dirname "$(realpath "$(command -v podman)")")"
+    for dir in "$bindir/../libexec/podman" \
         /usr/local/opt/podman/libexec/podman /opt/homebrew/opt/podman/libexec/podman \
         /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
         if [[ -x "$dir/$1" ]]; then
@@ -509,12 +510,22 @@ podman_default_helper() {
 # Points podman at the pkg's helpers only when its default search path lacks
 # them, via a drop-in. helper_binaries_dir replaces podman's search list, so
 # the drop-in is removed whenever it is not needed, and a helper_binaries_dir
-# the user set is never overridden.
+# set in any other containers.conf file (or CONTAINERS_CONF, which makes
+# podman read only that file) is never overridden.
+# Sets PODMAN_HELPERS_MISSING=1 when podman machine start would fail.
+PODMAN_HELPERS_MISSING=0
 setup_podman_helpers() {
     local conf="$HOME/.config/containers/containers.conf.d/50-dotfiles-podman-helpers.conf"
     local user_conf="" f
-    for f in "$HOME/.config/containers/containers.conf" /etc/containers/containers.conf; do
-        if grep -qs '^[[:space:]]*helper_binaries_dir' "$f"; then
+    local -a candidates
+    if [[ -n "${CONTAINERS_CONF:-}" ]]; then
+        candidates=("$CONTAINERS_CONF")
+    else
+        candidates=(/etc/containers/containers.conf /etc/containers/containers.conf.d/*.conf
+            "$HOME/.config/containers/containers.conf" "$HOME/.config/containers/containers.conf.d/"*.conf)
+    fi
+    for f in "${candidates[@]}"; do
+        if [[ "$f" != "$conf" ]] && grep -qs '^[[:space:]]*helper_binaries_dir' "$f"; then
             user_conf="$f"
             break
         fi
@@ -526,10 +537,15 @@ setup_podman_helpers() {
     elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/krunkit" ]]; then
         need=1
     elif [[ -z "$user_conf" ]]; then
+        PODMAN_HELPERS_MISSING=1
         warn "podman machine helpers (gvproxy, krunkit) not found, so podman machine start will fail: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights; no Intel pkg upstream) from https://github.com/podman-container-tools/podman/releases, then re-run"
     fi
     if (( need )) && [[ -n "$user_conf" ]]; then
         warn "helper_binaries_dir is set in $user_conf; not pointing podman at $PODMAN_PKG_HELPER_DIR"
+        need=0
+    elif (( need )) && [[ -n "${CONTAINERS_CONF:-}" ]]; then
+        PODMAN_HELPERS_MISSING=1
+        warn "CONTAINERS_CONF is set, so podman reads only $CONTAINERS_CONF: add helper_binaries_dir = [\"$PODMAN_PKG_HELPER_DIR\"] to its [engine] section"
         need=0
     fi
 
@@ -550,6 +566,20 @@ setup_podman_helpers() {
         mv -f "$tmp" "$conf"
         success "podman helper_binaries_dir set to $PODMAN_PKG_HELPER_DIR"
     fi
+}
+
+# Prints podman's stdout. On failure, warns with its stderr and returns 1;
+# stderr is kept out of the output, which callers parse.
+podman_capture() {
+    local errf out rc=0
+    errf="$(mktemp)"
+    out="$(podman "$@" 2>"$errf")" || rc=$?
+    if (( rc )); then
+        warn "podman $* failed: $(cat "$errf")"
+    fi
+    rm -f "$errf"
+    printf '%s' "$out"
+    return "$rc"
 }
 
 # Every podman failure here warns and returns 0: the VM is not needed by the
@@ -575,17 +605,18 @@ setup_podman_machine() {
     fi
 
     local list name
-    if ! list="$(podman machine list --format '{{.Name}} {{.Default}}' 2>&1)"; then
-        warn "podman machine list failed: $list"
-        return 0
-    fi
+    list="$(podman_capture machine list --format '{{.Name}} {{.Default}}')" || return 0
     if [[ -z "$list" ]]; then
         info "Creating podman machine (${target_mib} MiB)..."
         if ! podman machine init --memory "$target_mib"; then
             warn "podman machine init failed; retry with: podman machine init --memory ${target_mib}"
             return 0
         fi
-        success "podman machine created; start it with: podman machine start"
+        if (( PODMAN_HELPERS_MISSING )); then
+            success "podman machine created; it starts once the helpers above are installed"
+        else
+            success "podman machine created; start it with: podman machine start"
+        fi
         return 0
     fi
 
@@ -596,10 +627,7 @@ setup_podman_machine() {
     fi
 
     local out state mem
-    if ! out="$(podman machine inspect "$name" --format '{{.State}} {{.Resources.Memory}}' 2>&1)"; then
-        warn "podman machine inspect $name failed: $out"
-        return 0
-    fi
+    out="$(podman_capture machine inspect "$name" --format '{{.State}} {{.Resources.Memory}}')" || return 0
     read -r state mem <<< "$out"
     if [[ ! "$mem" =~ ^[0-9]+$ ]]; then
         warn "Unexpected podman machine inspect output for $name: $out"
