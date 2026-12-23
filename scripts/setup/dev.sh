@@ -484,9 +484,59 @@ install_cli_tools() {
 }
 
 
+# macOS runs containers in a `podman machine` VM. The CLI installed above is
+# podman-remote alone: the VM helpers (gvproxy, krunkit, vfkit) ship only in the
+# upstream installer pkg (/opt/podman/bin), which podman-remote does not search.
+# The default VM gets 2 GiB, too little for C++ builds such as tippecanoe.
+PODMAN_HELPER_DIR="/opt/podman/bin"
+PODMAN_MACHINE_MEMORY_MIB=8192
+
+setup_podman_machine() {
+    is_macos || return 0
+    command -v podman &>/dev/null || return 0
+
+    if [[ ! -x "$PODMAN_HELPER_DIR/gvproxy" ]]; then
+        warn "podman machine needs gvproxy from the Podman installer pkg (podman-installer-macos-*.pkg at https://github.com/containers/podman/releases); skipping VM setup"
+        return 0
+    fi
+
+    # Drop-in, so an existing containers.conf is left alone.
+    local conf_dir="$HOME/.config/containers/containers.conf.d"
+    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
+    local want tmp
+    want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_HELPER_DIR")"
+    if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
+        mkdir -p "$conf_dir"
+        tmp="$(mktemp "$conf_dir/.helpers.XXXXXX")"
+        printf '%s\n' "$want" > "$tmp"
+        mv -f "$tmp" "$conf"
+        success "podman helper_binaries_dir set to $PODMAN_HELPER_DIR"
+    fi
+
+    if [[ -z "$(podman machine list --format '{{.Name}}')" ]]; then
+        info "Creating podman machine (${PODMAN_MACHINE_MEMORY_MIB} MiB)..."
+        podman machine init --memory "$PODMAN_MACHINE_MEMORY_MIB"
+        success "podman machine created; start it with: podman machine start"
+        return 0
+    fi
+
+    local state mem
+    read -r state mem < <(podman machine inspect --format '{{.State}} {{.Resources.Memory}}')
+    if (( mem >= PODMAN_MACHINE_MEMORY_MIB )); then
+        info "podman machine has ${mem} MiB"
+    elif [[ "$state" == "running" ]]; then
+        # Stopping it here would kill the user's running containers.
+        warn "podman machine has ${mem} MiB (want ${PODMAN_MACHINE_MEMORY_MIB}); run: podman machine stop && podman machine set --memory ${PODMAN_MACHINE_MEMORY_MIB} && podman machine start"
+    else
+        podman machine set --memory "$PODMAN_MACHINE_MEMORY_MIB"
+        success "podman machine memory raised from ${mem} to ${PODMAN_MACHINE_MEMORY_MIB} MiB"
+    fi
+}
+
 install_native_tools() {
     section "Native Dev Tools & Toolchains"
     install_cli_tools || true
+    setup_podman_machine
 
     # Podman socket
     if command -v systemctl &>/dev/null; then

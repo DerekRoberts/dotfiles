@@ -50,7 +50,7 @@ source ~/.bashrc
 | **Essential Desktop Apps** (Chrome, VLC, Insync) | ✅ | ✅ |
 | **Git Setup & SSH Commit Signing** (`git-setup.sh`) | ❌ *(Untouched)* | ✅ |
 | **Global Git Hooks (gitleaks secret scanning)** | ❌ | ✅ |
-| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus the `podman` CLI on Apple Silicon Macs) | ❌ | ✅ |
+| **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus the `podman` CLI on Apple Silicon Macs, with its VM sized to 8 GiB) | ❌ | ✅ |
 | **Node.js LTS** (via NVM) | ❌ | ✅ |
 | **AI Assistants & Prompt Rules** (Cursor, Grok Bot, Antigravity Hub, Ponytail) | ❌ | ✅ |
 | **Drop-Down Terminal** (Yakuake) | ❌ | ✅ |
