@@ -1,5 +1,17 @@
 # .bashrc (common, shared across machines)
 
+# Bash only. zsh (the macOS default) mangles the prompt and lacks shopt, so
+# stop here with a hint instead of half-loading.
+if [ -n "${ZSH_VERSION:-}" ]; then
+    case $- in
+        *i*) echo "dotfiles: this bashrc is bash-only; switch with: chsh -s /bin/bash" >&2 ;;
+    esac
+    return 0
+fi
+
+# macOS: silence /bin/bash's "default interactive shell is now zsh" notice.
+export BASH_SILENCE_DEPRECATION_WARNING=1
+
 # Git Prompt and Helpers
 set_git_prompt() {
     local lines=() line

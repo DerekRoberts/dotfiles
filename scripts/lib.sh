@@ -17,6 +17,28 @@ arch_name() {
     esac
 }
 
+# ── macOS Podman ─────────────────────────────────────────────────────────────
+#
+# Podman's macOS VM stack (gvproxy, vfkit, krunkit) needs binaries signed with
+# hypervisor entitlements. Upstream only ships those signed inside its
+# notarized .pkg, which installs to /opt/podman, so that is the one macOS tool
+# installed outside $HOME. Apple Silicon only: upstream ships no Intel build.
+
+PODMAN_PKG_BIN="/opt/podman/bin/podman"
+
+podman_pkg_supported() { is_macos && [[ "$(arch_name)" == "arm64" ]]; }
+podman_pkg_installed() { [[ -x "$PODMAN_PKG_BIN" ]]; }
+
+# ── macOS login shell ────────────────────────────────────────────────────────
+#
+# The dotfiles configure bash only. macOS defaults to zsh, which never reads
+# ~/.bashrc. $SHELL lags a chsh until the next login, so ask Directory Services.
+macos_login_shell() {
+    # Never fail: callers run under set -e, and an account without a local
+    # record (directory login) must not abort setup.
+    { dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null || true; } | awk '{print $2}'
+}
+
 # ── Output ───────────────────────────────────────────────────────────────────
 
 info()    { echo "  → $*"; }

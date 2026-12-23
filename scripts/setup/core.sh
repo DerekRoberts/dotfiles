@@ -256,6 +256,94 @@ configure_mime_defaults() {
 
 # ── Security Hardening ───────────────────────────────────────────────────────
 
+# macOS: make /bin/bash the login shell so Terminal loads these dotfiles.
+# chsh asks for the account password, so only try with a terminal attached
+# (curl | bash still has one on /dev/tty).
+set_macos_login_shell() {
+    local current
+    current="$(macos_login_shell)"
+    if [[ "$current" == "/bin/bash" ]]; then
+        return 0
+    fi
+    if ! grep -qx '/bin/bash' /etc/shells; then
+        warn "/bin/bash is not listed in /etc/shells — login shell left as ${current:-unknown}"
+        return 0
+    fi
+    if ! { : </dev/tty; } 2>/dev/null; then
+        warn "Login shell is ${current:-unknown}; these dotfiles need bash (run: chsh -s /bin/bash)"
+        return 0
+    fi
+    info "Switching login shell ${current:-unknown} → /bin/bash (asks for your password)..."
+    if chsh -s /bin/bash </dev/tty; then
+        success "Login shell is now /bin/bash (open a new terminal)"
+    else
+        warn "chsh failed — run: chsh -s /bin/bash"
+    fi
+}
+
+# macOS: hand interactive zsh over to bash. Apps keep the $SHELL they got at
+# login (zsh until the next logout, or for good if MDM resets the account's
+# shell), so editor terminals and new windows would otherwise still start zsh.
+# Only an interactive zsh on a terminal started as a plain shell is replaced:
+# `zsh -c` sets ZSH_EXECUTION_STRING and `zsh -i script` changes ZSH_ARGZERO,
+# so both are left alone (shinstdin can't be used: zsh sets it after .zshrc).
+# Warp drives zsh with its own bootstrap, so it is skipped too.
+# DOTFILES_STAY_ZSH=1 opts out for one shell.
+wire_zsh_handoff() {
+    local zdotdir zshrc dir tmp mode=""
+    local begin='# >>> dotfiles: zsh -> bash handoff >>>'
+    local end='# <<< dotfiles: zsh -> bash handoff <<<'
+
+    # ZDOTDIR may be set in ~/.zshenv; ask zsh where its .zshrc lives.
+    zdotdir="$(zsh -fc '[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && . ${ZDOTDIR:-$HOME}/.zshenv >/dev/null 2>&1; print -r -- ${ZDOTDIR:-$HOME}' 2>/dev/null || true)"
+    zshrc="${zdotdir:-$HOME}/.zshrc"
+
+    # Write through a symlink (stow, chezmoi) to its target; never replace it.
+    if [[ -L "$zshrc" ]]; then
+        if ! zshrc="$(readlink -f "$zshrc" 2>/dev/null)" || [[ ! -f "$zshrc" ]]; then
+            warn "$zdotdir/.zshrc is a broken symlink — skipped zsh → bash handoff"
+            return 0
+        fi
+    fi
+    dir="$(dirname "$zshrc")"
+    if [[ -f "$zshrc" ]]; then
+        mode="$(stat -f '%Lp' "$zshrc" 2>/dev/null || true)"
+        # Markers must pair up in order (begin, end, begin, end...). An unclosed,
+        # reversed or nested block would make the filter below drop the rest of
+        # the file.
+        if ! awk -v b="$begin" -v e="$end" '
+            $0 == b { if (open) bad = 1; open = 1 }
+            $0 == e { if (!open) bad = 1; open = 0 }
+            END { exit (bad || open) }' "$zshrc"; then
+            warn "$zshrc has unpaired or out-of-order dotfiles handoff markers — fix it by hand; left unchanged"
+            return 0
+        fi
+    elif ! touch "$zshrc" 2>/dev/null; then
+        warn "Cannot create $zshrc — skipped zsh → bash handoff"
+        return 0
+    fi
+
+    tmp="$(mktemp "$dir/.zshrc.XXXXXX")" || { warn "Cannot write in $dir — skipped zsh → bash handoff"; return 0; }
+    # Our block first so nothing else in .zshrc runs before it; keep the rest.
+    # shellcheck disable=SC2016  # literal text for .zshrc; zsh expands it later
+    if ! {
+        printf '%s\n' "$begin" \
+            'if [[ -o interactive && -t 0 && -z "${ZSH_EXECUTION_STRING:-}" && "${${ZSH_ARGZERO##*/}#-}" == zsh' \
+            '      && "${TERM_PROGRAM:-}" != WarpTerminal && -z "${DOTFILES_STAY_ZSH:-}" && -x /bin/bash ]]; then' \
+            '    exec /bin/bash -l' \
+            'fi' \
+            "$end"
+        awk -v b="$begin" -v e="$end" '$0 == b {skip = 1; next} $0 == e {skip = 0; next} !skip' "$zshrc"
+    } > "$tmp"; then
+        rm -f "$tmp"
+        warn "Could not rewrite $zshrc — left unchanged"
+        return 0
+    fi
+    chmod "${mode:-644}" "$tmp"
+    mv -f "$tmp" "$zshrc"
+    success "Interactive zsh now hands over to bash ($zshrc)"
+}
+
 harden_security() {
     section "Security Hardening"
 
@@ -338,6 +426,9 @@ main() {
     if is_linux; then
         configure_user_dirs "$PROFILE"
         configure_mime_defaults
+    else
+        set_macos_login_shell
+        wire_zsh_handoff
     fi
     harden_security
     success "Core configuration complete"

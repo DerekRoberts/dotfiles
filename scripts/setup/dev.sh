@@ -455,12 +455,6 @@ install_cli_tools() {
         tool_job shellcheck     fetch_gh_release "shellcheck"     "koalaman/shellcheck" "shellcheck-{tag}.darwin.${sc_arch}.tar.gz"
         tool_job actionlint     fetch_gh_release "actionlint"     "rhysd/actionlint"    "actionlint_{ver}_darwin_${arch}.tar.gz"
         tool_job uv             fetch_gh_release "uv"             "astral-sh/uv"        "uv-${uv_arch}-apple-darwin.tar.gz" "uv uvx"
-        # CLI only: running containers locally also needs a `podman machine` VM.
-        if [[ "$arch" == "arm64" ]]; then
-            tool_job podman     fetch_gh_release "podman"         "podman-container-tools/podman" "podman-remote-release-darwin_arm64.zip"
-        else
-            warn "Skipping podman: upstream publishes no Intel macOS build"
-        fi
     else
         tool_job jq             fetch_gh_release "jq"             "jqlang/jq"           "jq-linux-amd64"
         tool_job gh             fetch_gh_release "gh"             "cli/cli"             "gh_{ver}_linux_amd64.tar.gz"
@@ -480,14 +474,151 @@ install_cli_tools() {
     if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" ]]; then
         rm -f "$BIN_DIR/podman-compose"
     fi
+
+    # Sequential, not tool_job: the pkg may prompt for sudo, and the uv steps
+    # need the uv binary the jobs above just installed.
+    if is_macos; then
+        install_podman_pkg || failed=1
+        install_uv_python || failed=1
+    fi
     return "$failed"
 }
 
+# ── macOS: Podman & Python ───────────────────────────────────────────────────
+
+PODMAN_REPO="podman-container-tools/podman"
+# Team ID on Red Hat's "Developer ID Installer" certificate.
+PODMAN_PKG_TEAM_ID="HYSCB8KRL2"
+
+# Install or upgrade Podman from Red Hat's notarized .pkg (see lib.sh for why
+# this is not a ~/.local install). Refuses any pkg that Gatekeeper does not
+# accept as signed by Red Hat's installer certificate.
+install_podman_pkg() {
+    if ! podman_pkg_supported; then
+        warn "Skipping podman: upstream publishes no Intel macOS build"
+        return 0
+    fi
+
+    local rc=0
+    if ! podman_pkg_installed || [[ "${UPDATE:-0}" -eq 1 ]]; then
+        _podman_pkg_install_or_upgrade || rc=$?
+    else
+        success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
+    fi
+
+    # Earlier versions of this script put the remote-only CLI in ~/.local/bin,
+    # where it shadows /opt/podman/bin/podman and drifts from the VM helpers.
+    # Remove it only once /opt/podman exists, and only when our own stamp
+    # proves we put it there, so a failed install never leaves no podman.
+    local legacy_stamp="$HOME/.local/share/dotfiles/podman.tag"
+    if podman_pkg_installed && [[ -f "$legacy_stamp" ]]; then
+        rm -f "$BIN_DIR/podman" "$legacy_stamp"
+        info "Removed legacy ~/.local/bin/podman (replaced by /opt/podman)"
+    fi
+    return "$rc"
+}
+
+_podman_pkg_install_or_upgrade() {
+    local tag current=""
+    if ! tag="$(gh_latest_tag "$PODMAN_REPO")"; then
+        warn "Could not resolve latest release tag for $PODMAN_REPO"
+        return 1
+    fi
+    if podman_pkg_installed; then
+        current="v$("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}')"
+        if [[ "$current" == "$tag" ]]; then
+            success "podman is up to date ($tag)"
+            return 0
+        fi
+    fi
+
+    # updown runs unattended: don't hang on a password prompt.
+    if ! sudo -n true 2>/dev/null && [[ ! -t 0 ]]; then
+        if podman_pkg_installed; then
+            warn "podman $current → $tag needs sudo; re-run setup.sh or dev.sh --tools in a terminal"
+            return 0
+        fi
+        warn "podman install needs sudo; re-run setup.sh in a terminal"
+        return 1
+    fi
+
+    info "Downloading podman ($tag)..."
+    local url dl_dir root_dir rc=0 assessment running=""
+    # Unattended (no terminal on stdin): never let sudo prompt, even if the
+    # cached credentials checked above expire during the download.
+    local -a sudo=(sudo)
+    [[ -t 0 ]] || sudo=(sudo -n)
+    url="https://github.com/$PODMAN_REPO/releases/download/${tag}/podman-installer-macos-arm64.pkg"
+    dl_dir="$(mktemp -d "${TMPDIR:-/tmp}/podman-pkg.XXXXXX")"
+    if ! curl "${GH_CURL_FILE[@]}" --max-time 600 "$url" -o "$dl_dir/podman.pkg"; then
+        warn "Failed to download $url"
+        rm -rf "$dl_dir"
+        return 1
+    fi
+
+    # Check and install a root-owned copy, so nothing running as this user can
+    # swap the pkg between the signature check and the root install.
+    if ! root_dir="$("${sudo[@]}" mktemp -d)" \
+        || ! "${sudo[@]}" install -m 644 -o root "$dl_dir/podman.pkg" "$root_dir/podman.pkg"; then
+        warn "Could not stage podman.pkg in a root-owned directory"
+        rm -rf "$dl_dir"
+        [[ -z "${root_dir:-}" ]] || "${sudo[@]}" rm -rf "$root_dir"
+        return 1
+    fi
+    rm -rf "$dl_dir"
+
+    if ! assessment="$("${sudo[@]}" spctl --assess --type install -vv "$root_dir/podman.pkg" 2>&1)" \
+        || [[ "$assessment" != *"Developer ID Installer: Red Hat, Inc. (${PODMAN_PKG_TEAM_ID})"* ]]; then
+        warn "podman.pkg is not signed by Red Hat (${PODMAN_PKG_TEAM_ID}) — refusing to install"
+        rc=1
+    else
+        # Don't swap gvproxy/vfkit/krunkit out from under a running VM.
+        if podman_pkg_installed; then
+            running="$("$PODMAN_PKG_BIN" machine list --format '{{.Name}} {{.Running}}' 2>/dev/null \
+                | awk '$2 == "true" {sub(/\*$/, "", $1); print $1}')"
+            if [[ -n "$running" ]]; then
+                info "Stopping podman machine $running for the upgrade..."
+                "$PODMAN_PKG_BIN" machine stop "$running" >/dev/null 2>&1 || true
+            fi
+        fi
+        if "${sudo[@]}" installer -pkg "$root_dir/podman.pkg" -target / >/dev/null; then
+            success "podman installed ($tag) → /opt/podman"
+        else
+            warn "podman .pkg install failed"
+            rc=1
+        fi
+        if [[ -n "$running" ]]; then
+            "$PODMAN_PKG_BIN" machine start "$running" >/dev/null 2>&1 \
+                || warn "podman machine $running did not restart (try: podman machine start; after a major upgrade: podman machine reset)"
+        fi
+    fi
+    "${sudo[@]}" rm -rf "$root_dir"
+    return "$rc"
+}
+
+# A uv-managed CPython as the default `python`/`python3` in ~/.local/bin, ahead
+# of the Command Line Tools' stub on PATH. UPDATE=1 moves it to the newest patch.
+# uv commands run from / so a project's .python-version can't pick the default.
+install_uv_python() {
+    local uv="$BIN_DIR/uv"
+    if [[ ! -x "$uv" ]]; then
+        warn "uv missing — skipping Python"
+        return 1
+    fi
+    if ! (cd / && "$uv" python install --default --quiet); then
+        warn "uv python install failed"
+        return 1
+    fi
+    if [[ "${UPDATE:-0}" -eq 1 ]]; then
+        (cd / && "$uv" python upgrade --quiet) || warn "uv python upgrade failed"
+    fi
+    success "Python $("$BIN_DIR/python3" --version 2>/dev/null | awk '{print $2}') (uv) → $BIN_DIR/python3"
+}
 
 # macOS runs containers in a `podman machine` VM, which needs helper binaries
 # (gvproxy, plus krunkit for the libkrun provider or vfkit for applehv). The
-# podman-remote zip installed above has none. The upstream installer pkg puts
-# them in /opt/podman/bin, which that podman-remote does not search. The
+# installer pkg (install_podman_pkg) puts them in /opt/podman/bin, outside
+# podman's default helper search path. The
 # default VM gets 2 GiB, too little for C++ builds such as tippecanoe.
 PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
 PODMAN_MACHINE_MEMORY_MIB=8192
@@ -622,10 +753,13 @@ setup_podman_machine() {
             warn "podman machine init failed; retry with: podman machine init --memory ${target_mib}"
             return 0
         fi
+        # Start only the machine this run created; existing ones are left as is.
         if (( PODMAN_HELPERS_MISSING )); then
             success "podman machine created; it starts once the helpers above are installed"
+        elif podman machine start; then
+            success "podman machine created and running"
         else
-            success "podman machine created; start it with: podman machine start"
+            warn "podman machine created but did not start; retry with: podman machine start"
         fi
         return 0
     fi
@@ -666,10 +800,16 @@ setup_podman_machine() {
 install_native_tools() {
     section "Native Dev Tools & Toolchains"
     install_cli_tools || true
-    setup_podman_machine
 
-    # Podman socket
-    if command -v systemctl &>/dev/null; then
+    # Podman socket (Linux) or VM (macOS)
+    if is_macos; then
+        # /opt/podman/bin reaches PATH via /etc/paths.d only in new login
+        # shells, so a first run would not find the podman just installed.
+        if podman_pkg_installed && [[ ":$PATH:" != *":${PODMAN_PKG_BIN%/*}:"* ]]; then
+            export PATH="${PODMAN_PKG_BIN%/*}:$PATH"
+        fi
+        setup_podman_machine
+    elif command -v systemctl &>/dev/null; then
         if systemctl --user is-active podman.socket &>/dev/null; then
             info "podman.socket is already active"
         else
