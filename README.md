@@ -53,6 +53,7 @@ source ~/.bashrc
 | **Git Setup & SSH Commit Signing** (`git-setup.sh`) | ❌ *(Untouched)* | ✅ |
 | **Global Git Hooks (gitleaks secret scanning)** | ❌ | ✅ |
 | **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus Podman and `python3` on Apple Silicon Macs) | ❌ | ✅ |
+| **Podman VM on macOS** (points podman at the Podman installer pkg's VM helpers when it can't find its own, and creates the `podman machine` VM with, or raises it to, 8 GiB, at most half of RAM, warning with the exact command when it can't; full `setup.sh`/`dev.sh` run only, not `--tools`) | ❌ | ✅ |
 | **Node.js LTS** (via NVM) | ❌ | ✅ |
 | **AI Assistants & Prompt Rules** (Cursor, Grok Bot, Antigravity Hub, Ponytail) | ❌ | ✅ |
 | **Drop-Down Terminal** (Yakuake) | ❌ | ✅ |
