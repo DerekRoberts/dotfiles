@@ -470,9 +470,8 @@ install_cli_tools() {
     tool_job helm           install_helm
     wait_steps || failed=1
 
-    # Clean up legacy podman-compose python wrapper script. A symlink is the
-    # uv-managed tool (macOS), not the old wrapper, so leave that alone.
-    if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" && ! -L "$BIN_DIR/podman-compose" ]]; then
+    # Clean up legacy podman-compose python wrapper script
+    if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" ]]; then
         rm -f "$BIN_DIR/podman-compose"
     fi
 
@@ -481,12 +480,11 @@ install_cli_tools() {
     if is_macos; then
         install_podman_pkg || failed=1
         install_uv_python || failed=1
-        install_podman_compose || failed=1
     fi
     return "$failed"
 }
 
-# ── macOS: Podman, Python & podman-compose ───────────────────────────────────
+# ── macOS: Podman & Python ───────────────────────────────────────────────────
 
 PODMAN_REPO="podman-container-tools/podman"
 # Team ID on Red Hat's "Developer ID Installer" certificate.
@@ -611,24 +609,6 @@ install_uv_python() {
         (cd / && "$uv" python upgrade --quiet) || warn "uv python upgrade failed"
     fi
     success "Python $("$BIN_DIR/python3" --version 2>/dev/null | awk '{print $2}') (uv) → $BIN_DIR/python3"
-}
-
-# podman-compose as a uv tool (its own venv; executable linked into ~/.local/bin).
-install_podman_compose() {
-    local uv="$BIN_DIR/uv"
-    if [[ ! -x "$uv" ]]; then
-        warn "uv missing — skipping podman-compose"
-        return 1
-    fi
-    if grep -q '^podman-compose ' < <("$uv" tool list 2>/dev/null); then
-        if [[ "${UPDATE:-0}" -eq 1 ]]; then
-            (cd / && "$uv" tool upgrade --quiet podman-compose) || { warn "podman-compose upgrade failed"; return 1; }
-        fi
-    elif ! (cd / && "$uv" tool install --quiet podman-compose); then
-        warn "podman-compose install failed"
-        return 1
-    fi
-    success "podman-compose $("$uv" tool list 2>/dev/null | awk '$1 == "podman-compose" {print $2}') (uv tool)"
 }
 
 # Containers on macOS run in a Linux VM. Create and start the default one when
@@ -859,7 +839,7 @@ Options:
   --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
                docker-compose, shellcheck, actionlint, uv, and more; on macOS
-               also Podman, uv Python and podman-compose). Skips nvm and the
+               also Podman and uv Python). Skips nvm and the
                podman socket/machine.
   --help, -h   Show this help
 

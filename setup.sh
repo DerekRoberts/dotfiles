@@ -56,7 +56,7 @@ Default (no flags): full dev stack, same as --dev.
 Options:
   --dev       Full developer stack: Node LTS, CLI tools, Chrome, VLC, Yakuake, Insync,
               Antigravity hub, Cursor, Grok Bot, oc, Ponytail, GitHub MCP, and repositories
-              (macOS: CLI tools, Python and podman-compose via uv, Podman + VM, repositories)
+              (macOS: CLI tools, Python via uv, Podman + VM, repositories)
   --desktop   Minimal desktop essentials: Chrome, VLC, and Insync
   --ai        Configure AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --help, -h  Show this help
