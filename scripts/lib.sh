@@ -34,7 +34,9 @@ podman_pkg_installed() { [[ -x "$PODMAN_PKG_BIN" ]]; }
 # The dotfiles configure bash only. macOS defaults to zsh, which never reads
 # ~/.bashrc. $SHELL lags a chsh until the next login, so ask Directory Services.
 macos_login_shell() {
-    dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | awk '{print $2}'
+    # Never fail: callers run under set -e, and an account without a local
+    # record (directory login) must not abort setup.
+    { dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null || true; } | awk '{print $2}'
 }
 
 # ── Output ───────────────────────────────────────────────────────────────────

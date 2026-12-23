@@ -3,7 +3,9 @@
 # Bash only. zsh (the macOS default) mangles the prompt and lacks shopt, so
 # stop here with a hint instead of half-loading.
 if [ -n "${ZSH_VERSION:-}" ]; then
-    echo "dotfiles: this bashrc is bash-only; switch with: chsh -s /bin/bash" >&2
+    case $- in
+        *i*) echo "dotfiles: this bashrc is bash-only; switch with: chsh -s /bin/bash" >&2 ;;
+    esac
     return 0
 fi
 
