@@ -284,28 +284,59 @@ set_macos_login_shell() {
 # macOS: hand interactive zsh over to bash. Apps keep the $SHELL they got at
 # login (zsh until the next logout, or for good if MDM resets the account's
 # shell), so editor terminals and new windows would otherwise still start zsh.
-# Only an interactive zsh on a terminal is replaced. `zsh -c` (scripts, editors
-# probing the environment) sets ZSH_EXECUTION_STRING and is left alone;
-# shinstdin cannot be used because zsh sets it only after .zshrc runs.
+# Only an interactive zsh on a terminal started as a plain shell is replaced:
+# `zsh -c` sets ZSH_EXECUTION_STRING and `zsh -i script` changes ZSH_ARGZERO,
+# so both are left alone (shinstdin can't be used: zsh sets it after .zshrc).
+# Warp drives zsh with its own bootstrap, so it is skipped too.
 # DOTFILES_STAY_ZSH=1 opts out for one shell.
 wire_zsh_handoff() {
-    local zshrc="$HOME/.zshrc" tmp
+    local zdotdir zshrc dir tmp mode="" begins ends
     local begin='# >>> dotfiles: zsh -> bash handoff >>>'
     local end='# <<< dotfiles: zsh -> bash handoff <<<'
-    [[ -f "$zshrc" ]] || touch "$zshrc"
-    tmp="$(mktemp "$HOME/.zshrc.XXXXXX")"
-    # Drop our own block (keep everything else), then re-add it at the top so
-    # nothing else in .zshrc runs first.
+
+    # ZDOTDIR may be set in ~/.zshenv; ask zsh where its .zshrc lives.
+    zdotdir="$(zsh -fc '[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && . ${ZDOTDIR:-$HOME}/.zshenv >/dev/null 2>&1; print -r -- ${ZDOTDIR:-$HOME}' 2>/dev/null || true)"
+    zshrc="${zdotdir:-$HOME}/.zshrc"
+
+    # Write through a symlink (stow, chezmoi) to its target; never replace it.
+    if [[ -L "$zshrc" ]]; then
+        if ! zshrc="$(readlink -f "$zshrc" 2>/dev/null)" || [[ ! -f "$zshrc" ]]; then
+            warn "$zdotdir/.zshrc is a broken symlink — skipped zsh → bash handoff"
+            return 0
+        fi
+    fi
+    dir="$(dirname "$zshrc")"
+    if [[ -f "$zshrc" ]]; then
+        mode="$(stat -f '%Lp' "$zshrc" 2>/dev/null || true)"
+        begins="$(grep -cxF -- "$begin" "$zshrc" || true)"
+        ends="$(grep -cxF -- "$end" "$zshrc" || true)"
+        # An unclosed block would make the filter below drop the rest of the file.
+        if [[ "$begins" != "$ends" ]]; then
+            warn "$zshrc has an unmatched dotfiles handoff marker — fix it by hand; left unchanged"
+            return 0
+        fi
+    elif ! touch "$zshrc" 2>/dev/null; then
+        warn "Cannot create $zshrc — skipped zsh → bash handoff"
+        return 0
+    fi
+
+    tmp="$(mktemp "$dir/.zshrc.XXXXXX")" || { warn "Cannot write in $dir — skipped zsh → bash handoff"; return 0; }
+    # Our block first so nothing else in .zshrc runs before it; keep the rest.
     # shellcheck disable=SC2016  # literal text for .zshrc; zsh expands it later
-    {
+    if ! {
         printf '%s\n' "$begin" \
-            'if [[ -o interactive && -t 0 && -z "${ZSH_EXECUTION_STRING:-}" && -z "${DOTFILES_STAY_ZSH:-}" && -x /bin/bash ]]; then' \
+            'if [[ -o interactive && -t 0 && -z "${ZSH_EXECUTION_STRING:-}" && "${${ZSH_ARGZERO##*/}#-}" == zsh' \
+            '      && "${TERM_PROGRAM:-}" != WarpTerminal && -z "${DOTFILES_STAY_ZSH:-}" && -x /bin/bash ]]; then' \
             '    exec /bin/bash -l' \
             'fi' \
             "$end"
         awk -v b="$begin" -v e="$end" '$0 == b {skip = 1; next} $0 == e {skip = 0; next} !skip' "$zshrc"
-    } > "$tmp"
-    chmod 644 "$tmp"
+    } > "$tmp"; then
+        rm -f "$tmp"
+        warn "Could not rewrite $zshrc — left unchanged"
+        return 0
+    fi
+    chmod "${mode:-644}" "$tmp"
     mv -f "$tmp" "$zshrc"
     success "Interactive zsh now hands over to bash ($zshrc)"
 }
