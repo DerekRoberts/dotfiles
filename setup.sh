@@ -12,7 +12,8 @@ set -euo pipefail
 # /usr/bin/git, make and the compilers are stubs until the CLT are installed,
 # so the clone below and every later git call would fail.
 
-if [[ "$(uname -s)" == "Darwin" ]] && ! xcode-select -p >/dev/null 2>&1; then
+if [[ "$(uname -s)" == "Darwin" && "${1:-}" != "--help" && "${1:-}" != "-h" ]] \
+    && ! xcode-select -p >/dev/null 2>&1; then
     echo "Xcode Command Line Tools are required (git, make, compilers)."
     xcode-select --install 2>/dev/null || true
     echo "Finish the installer dialog, then re-run this setup."

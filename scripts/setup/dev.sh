@@ -501,20 +501,26 @@ install_podman_pkg() {
         return 0
     fi
 
+    local rc=0
+    if ! podman_pkg_installed || [[ "${UPDATE:-0}" -eq 1 ]]; then
+        _podman_pkg_install_or_upgrade || rc=$?
+    else
+        success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
+    fi
+
     # Earlier versions of this script put the remote-only CLI in ~/.local/bin,
     # where it shadows /opt/podman/bin/podman and drifts from the VM helpers.
-    # Only remove it when our own stamp proves we put it there.
+    # Remove it only once /opt/podman exists, and only when our own stamp
+    # proves we put it there, so a failed install never leaves no podman.
     local legacy_stamp="$HOME/.local/share/dotfiles/podman.tag"
-    if [[ -f "$legacy_stamp" ]]; then
+    if podman_pkg_installed && [[ -f "$legacy_stamp" ]]; then
         rm -f "$BIN_DIR/podman" "$legacy_stamp"
         info "Removed legacy ~/.local/bin/podman (replaced by /opt/podman)"
     fi
+    return "$rc"
+}
 
-    if podman_pkg_installed && [[ "${UPDATE:-0}" -eq 0 ]]; then
-        success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
-        return 0
-    fi
-
+_podman_pkg_install_or_upgrade() {
     local tag current=""
     if ! tag="$(gh_latest_tag "$PODMAN_REPO")"; then
         warn "Could not resolve latest release tag for $PODMAN_REPO"
@@ -539,40 +545,70 @@ install_podman_pkg() {
     fi
 
     info "Downloading podman ($tag)..."
-    local url tmp_dir rc=0 assessment
+    local url dl_dir root_dir rc=0 assessment running=""
     url="https://github.com/$PODMAN_REPO/releases/download/${tag}/podman-installer-macos-arm64.pkg"
-    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/podman-pkg.XXXXXX")"
-    if ! curl "${GH_CURL_FILE[@]}" --max-time 600 "$url" -o "$tmp_dir/podman.pkg"; then
+    dl_dir="$(mktemp -d "${TMPDIR:-/tmp}/podman-pkg.XXXXXX")"
+    if ! curl "${GH_CURL_FILE[@]}" --max-time 600 "$url" -o "$dl_dir/podman.pkg"; then
         warn "Failed to download $url"
-        rc=1
-    elif ! assessment="$(spctl --assess --type install -vv "$tmp_dir/podman.pkg" 2>&1)" \
+        rm -rf "$dl_dir"
+        return 1
+    fi
+
+    # Check and install a root-owned copy, so nothing running as this user can
+    # swap the pkg between the signature check and the root install.
+    if ! root_dir="$(sudo mktemp -d)" \
+        || ! sudo install -m 644 -o root "$dl_dir/podman.pkg" "$root_dir/podman.pkg"; then
+        warn "Could not stage podman.pkg in a root-owned directory"
+        rm -rf "$dl_dir"
+        [[ -z "${root_dir:-}" ]] || sudo rm -rf "$root_dir"
+        return 1
+    fi
+    rm -rf "$dl_dir"
+
+    if ! assessment="$(sudo spctl --assess --type install -vv "$root_dir/podman.pkg" 2>&1)" \
         || [[ "$assessment" != *"Developer ID Installer: Red Hat, Inc. (${PODMAN_PKG_TEAM_ID})"* ]]; then
         warn "podman.pkg is not signed by Red Hat (${PODMAN_PKG_TEAM_ID}) — refusing to install"
         rc=1
-    elif ! sudo installer -pkg "$tmp_dir/podman.pkg" -target / >/dev/null; then
-        warn "podman .pkg install failed"
-        rc=1
     else
-        success "podman installed ($tag) → /opt/podman"
+        # Don't swap gvproxy/vfkit/krunkit out from under a running VM.
+        if podman_pkg_installed; then
+            running="$("$PODMAN_PKG_BIN" machine list --format '{{.Name}} {{.Running}}' 2>/dev/null \
+                | awk '$2 == "true" {sub(/\*$/, "", $1); print $1}')"
+            if [[ -n "$running" ]]; then
+                info "Stopping podman machine $running for the upgrade..."
+                "$PODMAN_PKG_BIN" machine stop "$running" >/dev/null 2>&1 || true
+            fi
+        fi
+        if sudo installer -pkg "$root_dir/podman.pkg" -target / >/dev/null; then
+            success "podman installed ($tag) → /opt/podman"
+        else
+            warn "podman .pkg install failed"
+            rc=1
+        fi
+        if [[ -n "$running" ]]; then
+            "$PODMAN_PKG_BIN" machine start "$running" >/dev/null 2>&1 \
+                || warn "podman machine $running did not restart (try: podman machine start; after a major upgrade: podman machine reset)"
+        fi
     fi
-    rm -rf "$tmp_dir"
+    sudo rm -rf "$root_dir"
     return "$rc"
 }
 
 # A uv-managed CPython as the default `python`/`python3` in ~/.local/bin, ahead
 # of the Command Line Tools' stub on PATH. UPDATE=1 moves it to the newest patch.
+# uv commands run from / so a project's .python-version can't pick the default.
 install_uv_python() {
     local uv="$BIN_DIR/uv"
     if [[ ! -x "$uv" ]]; then
         warn "uv missing — skipping Python"
         return 1
     fi
-    if ! "$uv" python install --default --quiet; then
+    if ! (cd / && "$uv" python install --default --quiet); then
         warn "uv python install failed"
         return 1
     fi
     if [[ "${UPDATE:-0}" -eq 1 ]]; then
-        "$uv" python upgrade --quiet || warn "uv python upgrade failed"
+        (cd / && "$uv" python upgrade --quiet) || warn "uv python upgrade failed"
     fi
     success "Python $("$BIN_DIR/python3" --version 2>/dev/null | awk '{print $2}') (uv) → $BIN_DIR/python3"
 }
@@ -586,9 +622,9 @@ install_podman_compose() {
     fi
     if grep -q '^podman-compose ' < <("$uv" tool list 2>/dev/null); then
         if [[ "${UPDATE:-0}" -eq 1 ]]; then
-            "$uv" tool upgrade --quiet podman-compose || { warn "podman-compose upgrade failed"; return 1; }
+            (cd / && "$uv" tool upgrade --quiet podman-compose) || { warn "podman-compose upgrade failed"; return 1; }
         fi
-    elif ! "$uv" tool install --quiet podman-compose; then
+    elif ! (cd / && "$uv" tool install --quiet podman-compose); then
         warn "podman-compose install failed"
         return 1
     fi
