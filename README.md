@@ -32,7 +32,7 @@ source ~/.bashrc
 source ~/.bashrc
 ```
 
-**macOS:** these dotfiles configure bash, but the default login shell is zsh. Run `chsh -s /bin/bash` and restart the terminal instead of sourcing `~/.bashrc`.
+**macOS:** these dotfiles configure bash, but the default login shell is zsh. Setup switches the login shell to `/bin/bash` (`chsh`, asks for your password) when run from a terminal; open a new terminal afterwards instead of sourcing `~/.bashrc`. If zsh ever sources the bashrc it stops with a hint rather than mangling the prompt.
 
 **macOS (Apple Silicon):** no Homebrew. Setup needs the Xcode Command Line Tools (it starts their installer and exits if they are missing; re-run afterwards). CLI tools go to `~/.local/bin`; Python (`python3`) and `podman-compose` are installed with `uv`. Podman is the one exception to `~/.local`: its VM helpers must be signed with hypervisor entitlements, which upstream ships only in Red Hat's notarized `.pkg`, so setup verifies that signature and installs it to `/opt/podman` (one sudo prompt), then creates a `podman machine` if none exists. `updown` keeps all of these current.
 

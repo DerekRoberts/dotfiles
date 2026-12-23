@@ -165,9 +165,11 @@ fi
 
 echo ""
 echo "✅ Setup complete!"
-if is_macos && [[ "${SHELL##*/}" != "bash" ]]; then
-    echo "   These dotfiles configure bash, but your login shell is ${SHELL:-unknown}."
-    echo "   Run: chsh -s /bin/bash   (then restart terminal)"
+if is_macos && [[ "$(macos_login_shell)" != "/bin/bash" ]]; then
+    echo "   These dotfiles configure bash, but your login shell is $(macos_login_shell)."
+    echo "   Run: chsh -s /bin/bash   (then open a new terminal)"
+elif is_macos && [[ "${SHELL##*/}" != "bash" ]]; then
+    echo "   Login shell is now bash: open a new terminal"
 else
     echo "   Run: source ~/.bashrc   (or restart terminal)"
 fi

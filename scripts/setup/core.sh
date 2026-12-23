@@ -256,6 +256,31 @@ configure_mime_defaults() {
 
 # ── Security Hardening ───────────────────────────────────────────────────────
 
+# macOS: make /bin/bash the login shell so Terminal loads these dotfiles.
+# chsh asks for the account password, so only try with a terminal attached
+# (curl | bash still has one on /dev/tty).
+set_macos_login_shell() {
+    local current
+    current="$(macos_login_shell)"
+    if [[ "$current" == "/bin/bash" ]]; then
+        return 0
+    fi
+    if ! grep -qx '/bin/bash' /etc/shells; then
+        warn "/bin/bash is not listed in /etc/shells — login shell left as ${current:-unknown}"
+        return 0
+    fi
+    if ! { : </dev/tty; } 2>/dev/null; then
+        warn "Login shell is ${current:-unknown}; these dotfiles need bash (run: chsh -s /bin/bash)"
+        return 0
+    fi
+    info "Switching login shell ${current:-unknown} → /bin/bash (asks for your password)..."
+    if chsh -s /bin/bash </dev/tty; then
+        success "Login shell is now /bin/bash (open a new terminal)"
+    else
+        warn "chsh failed — run: chsh -s /bin/bash"
+    fi
+}
+
 harden_security() {
     section "Security Hardening"
 
@@ -338,6 +363,8 @@ main() {
     if is_linux; then
         configure_user_dirs "$PROFILE"
         configure_mime_defaults
+    else
+        set_macos_login_shell
     fi
     harden_security
     success "Core configuration complete"

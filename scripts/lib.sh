@@ -29,6 +29,14 @@ PODMAN_PKG_BIN="/opt/podman/bin/podman"
 podman_pkg_supported() { is_macos && [[ "$(arch_name)" == "arm64" ]]; }
 podman_pkg_installed() { [[ -x "$PODMAN_PKG_BIN" ]]; }
 
+# ── macOS login shell ────────────────────────────────────────────────────────
+#
+# The dotfiles configure bash only. macOS defaults to zsh, which never reads
+# ~/.bashrc. $SHELL lags a chsh until the next login, so ask Directory Services.
+macos_login_shell() {
+    dscl . -read "/Users/$(id -un)" UserShell 2>/dev/null | awk '{print $2}'
+}
+
 # ── Output ───────────────────────────────────────────────────────────────────
 
 info()    { echo "  → $*"; }
