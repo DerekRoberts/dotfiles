@@ -484,54 +484,113 @@ install_cli_tools() {
 }
 
 
-# macOS runs containers in a `podman machine` VM. The CLI installed above is
-# podman-remote alone: the VM helpers (gvproxy, krunkit, vfkit) ship only in the
-# upstream installer pkg (/opt/podman/bin), which podman-remote does not search.
-# The default VM gets 2 GiB, too little for C++ builds such as tippecanoe.
-PODMAN_HELPER_DIR="/opt/podman/bin"
+# macOS runs containers in a `podman machine` VM, which needs helper binaries
+# (gvproxy, plus krunkit or vfkit). The podman-remote zip installed above has
+# none; the upstream installer pkg puts them in /opt/podman/bin, which podman
+# does not search, and Homebrew puts them where it does. The default VM gets
+# 2 GiB, too little for C++ builds such as tippecanoe.
+PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
 PODMAN_MACHINE_MEMORY_MIB=8192
 
+# Every podman failure here warns and returns 0: the VM is not needed by the
+# rest of setup, which must keep running.
 setup_podman_machine() {
     is_macos || return 0
     command -v podman &>/dev/null || return 0
 
-    if [[ ! -x "$PODMAN_HELPER_DIR/gvproxy" ]]; then
-        warn "podman machine needs gvproxy from the Podman installer pkg (podman-installer-macos-*.pkg at https://github.com/containers/podman/releases); skipping VM setup"
+    local helper_dir="" dir
+    for dir in "$PODMAN_PKG_HELPER_DIR" \
+        "$(dirname "$(command -v podman)")/../libexec/podman" \
+        /opt/homebrew/opt/podman/libexec/podman /usr/local/opt/podman/libexec/podman \
+        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
+        if [[ -x "$dir/gvproxy" ]]; then
+            helper_dir="$dir"
+            break
+        fi
+    done
+    if [[ -z "$helper_dir" ]]; then
+        if [[ "$(arch_name)" == "arm64" ]]; then
+            warn "podman machine needs gvproxy, which the podman CLI here lacks: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases or Homebrew podman, then re-run; skipping VM setup"
+        else
+            warn "podman machine needs gvproxy, which the podman CLI here lacks: install Homebrew podman (no Intel pkg upstream), then re-run; skipping VM setup"
+        fi
         return 0
     fi
 
-    # Drop-in, so an existing containers.conf is left alone.
-    local conf_dir="$HOME/.config/containers/containers.conf.d"
-    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
-    local want tmp
-    want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_HELPER_DIR")"
-    if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
-        mkdir -p "$conf_dir"
-        tmp="$(mktemp "$conf_dir/.helpers.XXXXXX")"
-        printf '%s\n' "$want" > "$tmp"
-        mv -f "$tmp" "$conf"
-        success "podman helper_binaries_dir set to $PODMAN_HELPER_DIR"
+    # The pkg's dir is not on podman's search path; a drop-in leaves any
+    # existing containers.conf alone.
+    if [[ "$helper_dir" == "$PODMAN_PKG_HELPER_DIR" ]]; then
+        local conf_dir="$HOME/.config/containers/containers.conf.d"
+        local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
+        local want tmp
+        want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
+        if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
+            mkdir -p "$conf_dir"
+            tmp="$(mktemp "$conf_dir/.helpers.XXXXXX")"
+            printf '%s\n' "$want" > "$tmp"
+            mv -f "$tmp" "$conf"
+            success "podman helper_binaries_dir set to $PODMAN_PKG_HELPER_DIR"
+        fi
     fi
 
-    if [[ -z "$(podman machine list --format '{{.Name}}')" ]]; then
-        info "Creating podman machine (${PODMAN_MACHINE_MEMORY_MIB} MiB)..."
-        podman machine init --memory "$PODMAN_MACHINE_MEMORY_MIB"
+    # Never give the VM more than half the host's memory.
+    local host_bytes target_mib
+    host_bytes="$(sysctl -n hw.memsize 2>/dev/null)" || host_bytes=""
+    if [[ ! "$host_bytes" =~ ^[0-9]+$ ]]; then
+        warn "Could not read host memory (sysctl hw.memsize); skipping podman machine sizing"
+        return 0
+    fi
+    target_mib=$(( host_bytes / 1048576 / 2 ))
+    if (( target_mib > PODMAN_MACHINE_MEMORY_MIB )); then
+        target_mib=$PODMAN_MACHINE_MEMORY_MIB
+    else
+        warn "Host has $(( host_bytes / 1048576 )) MiB; capping podman machine at ${target_mib} MiB (below the ${PODMAN_MACHINE_MEMORY_MIB} MiB wanted for C++ builds)"
+    fi
+
+    local list name
+    if ! list="$(podman machine list --format '{{.Name}} {{.Default}}' 2>&1)"; then
+        warn "podman machine list failed: $list"
+        return 0
+    fi
+    if [[ -z "$list" ]]; then
+        info "Creating podman machine (${target_mib} MiB)..."
+        if ! podman machine init --memory "$target_mib"; then
+            warn "podman machine init failed; retry with: podman machine init --memory ${target_mib}"
+            return 0
+        fi
         success "podman machine created; start it with: podman machine start"
         return 0
     fi
 
-    local state mem
-    read -r state mem < <(podman machine inspect --format '{{.State}} {{.Resources.Memory}}')
-    if (( mem >= PODMAN_MACHINE_MEMORY_MIB )); then
-        info "podman machine has ${mem} MiB"
-    elif [[ "$state" == "running" ]]; then
+    name="$(awk '$2 == "true" { sub(/\*$/, "", $1); print $1; exit }' <<< "$list")"
+    if [[ -z "$name" ]]; then
+        warn "No default podman machine; skipping memory check"
+        return 0
+    fi
+
+    local out state mem
+    if ! out="$(podman machine inspect "$name" --format '{{.State}} {{.Resources.Memory}}' 2>&1)"; then
+        warn "podman machine inspect $name failed: $out"
+        return 0
+    fi
+    read -r state mem <<< "$out"
+    if [[ ! "$mem" =~ ^[0-9]+$ ]]; then
+        warn "Unexpected podman machine inspect output for $name: $out"
+        return 0
+    fi
+
+    if (( mem >= target_mib )); then
+        info "podman machine $name has ${mem} MiB"
+    elif [[ "$state" != "stopped" ]]; then
         # Stopping it here would kill the user's running containers.
-        warn "podman machine has ${mem} MiB (want ${PODMAN_MACHINE_MEMORY_MIB}); run: podman machine stop && podman machine set --memory ${PODMAN_MACHINE_MEMORY_MIB} && podman machine start"
+        warn "podman machine $name has ${mem} MiB (want ${target_mib}) and is ${state}; run: podman machine stop $name && podman machine set $name --memory ${target_mib} && podman machine start $name"
+    elif podman machine set "$name" --memory "$target_mib"; then
+        success "podman machine $name memory raised from ${mem} to ${target_mib} MiB"
     else
-        podman machine set --memory "$PODMAN_MACHINE_MEMORY_MIB"
-        success "podman machine memory raised from ${mem} to ${PODMAN_MACHINE_MEMORY_MIB} MiB"
+        warn "podman machine set failed; retry with: podman machine set $name --memory ${target_mib}"
     fi
 }
+
 
 install_native_tools() {
     section "Native Dev Tools & Toolchains"
