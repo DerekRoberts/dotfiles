@@ -281,6 +281,35 @@ set_macos_login_shell() {
     fi
 }
 
+# macOS: hand interactive zsh over to bash. Apps keep the $SHELL they got at
+# login (zsh until the next logout, or for good if MDM resets the account's
+# shell), so editor terminals and new windows would otherwise still start zsh.
+# Only an interactive zsh on a terminal is replaced. `zsh -c` (scripts, editors
+# probing the environment) sets ZSH_EXECUTION_STRING and is left alone;
+# shinstdin cannot be used because zsh sets it only after .zshrc runs.
+# DOTFILES_STAY_ZSH=1 opts out for one shell.
+wire_zsh_handoff() {
+    local zshrc="$HOME/.zshrc" tmp
+    local begin='# >>> dotfiles: zsh -> bash handoff >>>'
+    local end='# <<< dotfiles: zsh -> bash handoff <<<'
+    [[ -f "$zshrc" ]] || touch "$zshrc"
+    tmp="$(mktemp "$HOME/.zshrc.XXXXXX")"
+    # Drop our own block (keep everything else), then re-add it at the top so
+    # nothing else in .zshrc runs first.
+    # shellcheck disable=SC2016  # literal text for .zshrc; zsh expands it later
+    {
+        printf '%s\n' "$begin" \
+            'if [[ -o interactive && -t 0 && -z "${ZSH_EXECUTION_STRING:-}" && -z "${DOTFILES_STAY_ZSH:-}" && -x /bin/bash ]]; then' \
+            '    exec /bin/bash -l' \
+            'fi' \
+            "$end"
+        awk -v b="$begin" -v e="$end" '$0 == b {skip = 1; next} $0 == e {skip = 0; next} !skip' "$zshrc"
+    } > "$tmp"
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$zshrc"
+    success "Interactive zsh now hands over to bash ($zshrc)"
+}
+
 harden_security() {
     section "Security Hardening"
 
@@ -365,6 +394,7 @@ main() {
         configure_mime_defaults
     else
         set_macos_login_shell
+        wire_zsh_handoff
     fi
     harden_security
     success "Core configuration complete"
