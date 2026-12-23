@@ -486,11 +486,71 @@ install_cli_tools() {
 
 # macOS runs containers in a `podman machine` VM, which needs helper binaries
 # (gvproxy, plus krunkit for podman's default libkrun provider). The
-# podman-remote zip installed above has none; the upstream installer pkg puts them in /opt/podman/bin, which podman
-# does not search. The default VM gets 2 GiB, too little for C++ builds such
-# as tippecanoe.
+# podman-remote zip installed above has none. The upstream installer pkg puts
+# them in /opt/podman/bin, which podman does not search. The default VM gets
+# 2 GiB, too little for C++ builds such as tippecanoe.
 PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
 PODMAN_MACHINE_MEMORY_MIB=8192
+
+# True if podman's default search path has helper $1. Podman looks each helper
+# up on its own, so helpers may sit in different dirs.
+podman_default_helper() {
+    local dir
+    for dir in "$(dirname "$(command -v podman)")/../libexec/podman" \
+        /usr/local/opt/podman/libexec/podman /opt/homebrew/opt/podman/libexec/podman \
+        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
+        if [[ -x "$dir/$1" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Points podman at the pkg's helpers only when its default search path lacks
+# them, via a drop-in. helper_binaries_dir replaces podman's search list, so
+# the drop-in is removed whenever it is not needed, and a helper_binaries_dir
+# the user set is never overridden.
+setup_podman_helpers() {
+    local conf="$HOME/.config/containers/containers.conf.d/50-dotfiles-podman-helpers.conf"
+    local user_conf="" f
+    for f in "$HOME/.config/containers/containers.conf" /etc/containers/containers.conf; do
+        if grep -qs '^[[:space:]]*helper_binaries_dir' "$f"; then
+            user_conf="$f"
+            break
+        fi
+    done
+
+    local need=0
+    if podman_default_helper gvproxy && podman_default_helper krunkit; then
+        need=0
+    elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/krunkit" ]]; then
+        need=1
+    elif [[ -z "$user_conf" ]]; then
+        warn "podman machine helpers (gvproxy, krunkit) not found, so podman machine start will fail: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights; no Intel pkg upstream) from https://github.com/podman-container-tools/podman/releases, then re-run"
+    fi
+    if (( need )) && [[ -n "$user_conf" ]]; then
+        warn "helper_binaries_dir is set in $user_conf; not pointing podman at $PODMAN_PKG_HELPER_DIR"
+        need=0
+    fi
+
+    if (( ! need )); then
+        if [[ -f "$conf" ]]; then
+            rm -f "$conf"
+            info "Removed podman helper_binaries_dir drop-in (not needed)"
+        fi
+        return 0
+    fi
+
+    local want tmp
+    want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
+    if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
+        mkdir -p "$(dirname "$conf")"
+        tmp="$(mktemp "$(dirname "$conf")/.helpers.XXXXXX")"
+        printf '%s\n' "$want" > "$tmp"
+        mv -f "$tmp" "$conf"
+        success "podman helper_binaries_dir set to $PODMAN_PKG_HELPER_DIR"
+    fi
+}
 
 # Every podman failure here warns and returns 0: the VM is not needed by the
 # rest of setup, which must keep running.
@@ -498,51 +558,7 @@ setup_podman_machine() {
     is_macos || return 0
     command -v podman &>/dev/null || return 0
 
-    local helper_dir="" dir
-    # Podman's own search path first: the pkg dir is used only when nothing
-    # podman already finds will do.
-    for dir in "$(dirname "$(command -v podman)")/../libexec/podman" \
-        /opt/homebrew/opt/podman/libexec/podman /usr/local/opt/podman/libexec/podman \
-        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman \
-        "$PODMAN_PKG_HELPER_DIR"; do
-        if [[ -x "$dir/gvproxy" && -x "$dir/krunkit" ]]; then
-            helper_dir="$dir"
-            break
-        fi
-    done
-
-    # The pkg's dir is not on podman's search path, so point podman at it with
-    # a drop-in (it overrides any helper_binaries_dir in containers.conf).
-    # helper_binaries_dir replaces podman's search list, so remove our drop-in
-    # whenever the pkg's helpers are not the ones in use, including when none
-    # are found.
-    local conf_dir="$HOME/.config/containers/containers.conf.d"
-    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
-    if [[ "$helper_dir" != "$PODMAN_PKG_HELPER_DIR" && -f "$conf" ]]; then
-        rm -f "$conf"
-        info "Removed podman helper_binaries_dir drop-in ($PODMAN_PKG_HELPER_DIR helpers not in use)"
-    fi
-
-    if [[ -z "$helper_dir" ]]; then
-        if [[ "$(arch_name)" == "arm64" ]]; then
-            warn "podman machine helpers (gvproxy, krunkit) not found: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases, then re-run; skipping VM setup"
-        else
-            warn "podman machine helpers (gvproxy, krunkit) not found, and upstream publishes no Intel macOS pkg; skipping VM setup"
-        fi
-        return 0
-    fi
-
-    if [[ "$helper_dir" == "$PODMAN_PKG_HELPER_DIR" ]]; then
-        local want tmp
-        want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
-        if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
-            mkdir -p "$conf_dir"
-            tmp="$(mktemp "$conf_dir/.helpers.XXXXXX")"
-            printf '%s\n' "$want" > "$tmp"
-            mv -f "$tmp" "$conf"
-            success "podman helper_binaries_dir set to $PODMAN_PKG_HELPER_DIR"
-        fi
-    fi
+    setup_podman_helpers
 
     # Never give the VM more than half the host's memory.
     local host_bytes target_mib
@@ -555,7 +571,7 @@ setup_podman_machine() {
     if (( target_mib >= PODMAN_MACHINE_MEMORY_MIB )); then
         target_mib=$PODMAN_MACHINE_MEMORY_MIB
     else
-        warn "Host has $(( host_bytes / 1048576 )) MiB; capping podman machine at ${target_mib} MiB (below the ${PODMAN_MACHINE_MEMORY_MIB} MiB wanted for C++ builds)"
+        info "Host has $(( host_bytes / 1048576 )) MiB; podman machine capped at ${target_mib} MiB (half of RAM)"
     fi
 
     local list name
