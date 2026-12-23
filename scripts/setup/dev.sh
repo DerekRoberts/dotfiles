@@ -485,8 +485,8 @@ install_cli_tools() {
 
 
 # macOS runs containers in a `podman machine` VM, which needs helper binaries
-# (gvproxy, plus krunkit or vfkit). The podman-remote zip installed above has
-# none; the upstream installer pkg puts them in /opt/podman/bin, which podman
+# (gvproxy, plus krunkit for podman's default libkrun provider). The
+# podman-remote zip installed above has none; the upstream installer pkg puts them in /opt/podman/bin, which podman
 # does not search. The default VM gets 2 GiB, too little for C++ builds such
 # as tippecanoe.
 PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
@@ -499,20 +499,23 @@ setup_podman_machine() {
     command -v podman &>/dev/null || return 0
 
     local helper_dir="" dir
-    for dir in "$PODMAN_PKG_HELPER_DIR" \
-        "$(dirname "$(command -v podman)")/../libexec/podman" \
+    # Podman's own search path first: the pkg dir is used only when nothing
+    # podman already finds will do.
+    for dir in "$(dirname "$(command -v podman)")/../libexec/podman" \
         /opt/homebrew/opt/podman/libexec/podman /usr/local/opt/podman/libexec/podman \
-        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
-        if [[ -x "$dir/gvproxy" && ( -x "$dir/krunkit" || -x "$dir/vfkit" ) ]]; then
+        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman \
+        "$PODMAN_PKG_HELPER_DIR"; do
+        if [[ -x "$dir/gvproxy" && -x "$dir/krunkit" ]]; then
             helper_dir="$dir"
             break
         fi
     done
 
-    # The pkg's dir is not on podman's search path; a drop-in leaves any
-    # existing containers.conf alone. helper_binaries_dir replaces podman's
-    # search list, so remove our drop-in whenever the pkg's helpers are not
-    # the ones in use, including when none are found.
+    # The pkg's dir is not on podman's search path, so point podman at it with
+    # a drop-in (it overrides any helper_binaries_dir in containers.conf).
+    # helper_binaries_dir replaces podman's search list, so remove our drop-in
+    # whenever the pkg's helpers are not the ones in use, including when none
+    # are found.
     local conf_dir="$HOME/.config/containers/containers.conf.d"
     local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
     if [[ "$helper_dir" != "$PODMAN_PKG_HELPER_DIR" && -f "$conf" ]]; then
@@ -522,9 +525,9 @@ setup_podman_machine() {
 
     if [[ -z "$helper_dir" ]]; then
         if [[ "$(arch_name)" == "arm64" ]]; then
-            warn "podman machine helpers (gvproxy, krunkit or vfkit) not found: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases, then re-run; skipping VM setup"
+            warn "podman machine helpers (gvproxy, krunkit) not found: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases, then re-run; skipping VM setup"
         else
-            warn "podman machine helpers (gvproxy, krunkit or vfkit) not found, and upstream publishes no Intel macOS pkg; skipping VM setup"
+            warn "podman machine helpers (gvproxy, krunkit) not found, and upstream publishes no Intel macOS pkg; skipping VM setup"
         fi
         return 0
     fi
