@@ -487,8 +487,8 @@ install_cli_tools() {
 # macOS runs containers in a `podman machine` VM, which needs helper binaries
 # (gvproxy, plus krunkit or vfkit). The podman-remote zip installed above has
 # none; the upstream installer pkg puts them in /opt/podman/bin, which podman
-# does not search, and Homebrew puts them where it does. The default VM gets
-# 2 GiB, too little for C++ builds such as tippecanoe.
+# does not search. The default VM gets 2 GiB, too little for C++ builds such
+# as tippecanoe.
 PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
 PODMAN_MACHINE_MEMORY_MIB=8192
 
@@ -503,25 +503,30 @@ setup_podman_machine() {
         "$(dirname "$(command -v podman)")/../libexec/podman" \
         /opt/homebrew/opt/podman/libexec/podman /usr/local/opt/podman/libexec/podman \
         /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
-        if [[ -x "$dir/gvproxy" ]]; then
+        if [[ -x "$dir/gvproxy" && ( -x "$dir/krunkit" || -x "$dir/vfkit" ) ]]; then
             helper_dir="$dir"
             break
         fi
     done
     if [[ -z "$helper_dir" ]]; then
         if [[ "$(arch_name)" == "arm64" ]]; then
-            warn "podman machine needs gvproxy, which the podman CLI here lacks: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases or Homebrew podman, then re-run; skipping VM setup"
+            warn "podman machine helpers (gvproxy, krunkit or vfkit) not found: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights) from https://github.com/podman-container-tools/podman/releases, then re-run; skipping VM setup"
         else
-            warn "podman machine needs gvproxy, which the podman CLI here lacks: install Homebrew podman (no Intel pkg upstream), then re-run; skipping VM setup"
+            warn "podman machine helpers (gvproxy, krunkit or vfkit) not found, and upstream publishes no Intel macOS pkg; skipping VM setup"
         fi
         return 0
     fi
 
     # The pkg's dir is not on podman's search path; a drop-in leaves any
-    # existing containers.conf alone.
+    # existing containers.conf alone. helper_binaries_dir replaces podman's
+    # search list, so remove our drop-in when the helpers live elsewhere.
+    local conf_dir="$HOME/.config/containers/containers.conf.d"
+    local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
+    if [[ "$helper_dir" != "$PODMAN_PKG_HELPER_DIR" && -f "$conf" ]]; then
+        rm -f "$conf"
+        info "Removed podman helper_binaries_dir drop-in (helpers found in $helper_dir)"
+    fi
     if [[ "$helper_dir" == "$PODMAN_PKG_HELPER_DIR" ]]; then
-        local conf_dir="$HOME/.config/containers/containers.conf.d"
-        local conf="$conf_dir/50-dotfiles-podman-helpers.conf"
         local want tmp
         want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
         if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
