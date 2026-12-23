@@ -485,10 +485,10 @@ install_cli_tools() {
 
 
 # macOS runs containers in a `podman machine` VM, which needs helper binaries
-# (gvproxy, plus krunkit for podman's default libkrun provider). The
+# (gvproxy, plus krunkit for the libkrun provider or vfkit for applehv). The
 # podman-remote zip installed above has none. The upstream installer pkg puts
-# them in /opt/podman/bin, which podman does not search. The default VM gets
-# 2 GiB, too little for C++ builds such as tippecanoe.
+# them in /opt/podman/bin, which that podman-remote does not search. The
+# default VM gets 2 GiB, too little for C++ builds such as tippecanoe.
 PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
 PODMAN_MACHINE_MEMORY_MIB=8192
 
@@ -496,7 +496,7 @@ PODMAN_MACHINE_MEMORY_MIB=8192
 # up on its own, so helpers may sit in different dirs.
 podman_default_helper() {
     local bindir dir
-    bindir="$(dirname "$(realpath "$(command -v podman)")")"
+    bindir="$(dirname "$(realpath "$(command -v podman)" 2>/dev/null || command -v podman)")"
     for dir in "$bindir/../libexec/podman" \
         /usr/local/opt/podman/libexec/podman /opt/homebrew/opt/podman/libexec/podman \
         /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
@@ -515,14 +515,23 @@ podman_default_helper() {
 # Sets PODMAN_HELPERS_MISSING=1 when podman machine start would fail.
 PODMAN_HELPERS_MISSING=0
 setup_podman_helpers() {
-    local conf="$HOME/.config/containers/containers.conf.d/50-dotfiles-podman-helpers.conf"
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/containers"
+    local conf="$cfg/containers.conf.d/50-dotfiles-podman-helpers.conf"
     local user_conf="" f
     local -a candidates
     if [[ -n "${CONTAINERS_CONF:-}" ]]; then
         candidates=("$CONTAINERS_CONF")
     else
         candidates=(/etc/containers/containers.conf /etc/containers/containers.conf.d/*.conf
-            "$HOME/.config/containers/containers.conf" "$HOME/.config/containers/containers.conf.d/"*.conf)
+            "$cfg/containers.conf" "$cfg/containers.conf.d/"*.conf)
+    fi
+
+    # The VM runner depends on the provider: krunkit (libkrun, the default on
+    # Apple Silicon) or vfkit (applehv, the only one on Intel).
+    local vm_type vm_helper=krunkit
+    vm_type="$(podman machine info --format '{{.Host.VMType}}' 2>/dev/null)" || vm_type=""
+    if [[ "$vm_type" == "applehv" ]]; then
+        vm_helper=vfkit
     fi
     for f in "${candidates[@]}"; do
         if [[ "$f" != "$conf" ]] && grep -qs '^[[:space:]]*helper_binaries_dir' "$f"; then
@@ -532,16 +541,16 @@ setup_podman_helpers() {
     done
 
     local need=0
-    if podman_default_helper gvproxy && podman_default_helper krunkit; then
+    if podman_default_helper gvproxy && podman_default_helper "$vm_helper"; then
         need=0
-    elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/krunkit" ]]; then
+    elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/$vm_helper" ]]; then
         need=1
     elif [[ -z "$user_conf" ]]; then
         PODMAN_HELPERS_MISSING=1
-        warn "podman machine helpers (gvproxy, krunkit) not found, so podman machine start will fail: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights; no Intel pkg upstream) from https://github.com/podman-container-tools/podman/releases, then re-run"
+        warn "podman machine helpers (gvproxy, $vm_helper) not found, so podman machine start will fail: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights; no Intel pkg upstream) from https://github.com/podman-container-tools/podman/releases, then re-run"
     fi
     if (( need )) && [[ -n "$user_conf" ]]; then
-        warn "helper_binaries_dir is set in $user_conf; not pointing podman at $PODMAN_PKG_HELPER_DIR"
+        info "helper_binaries_dir is set in $user_conf; not pointing podman at $PODMAN_PKG_HELPER_DIR"
         need=0
     elif (( need )) && [[ -n "${CONTAINERS_CONF:-}" ]]; then
         PODMAN_HELPERS_MISSING=1
