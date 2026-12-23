@@ -529,7 +529,7 @@ setup_podman_helpers() {
     # The VM runner depends on the provider: krunkit (libkrun, the default on
     # Apple Silicon) or vfkit (applehv, the only one on Intel).
     local vm_type vm_helper=krunkit
-    vm_type="$(podman machine info --format '{{.Host.VMType}}' 2>/dev/null)" || vm_type=""
+    vm_type="$(podman_capture machine info --format '{{.Host.VMType}}')" || vm_type=""
     if [[ "$vm_type" == "applehv" ]]; then
         vm_helper=vfkit
     fi
@@ -541,7 +541,8 @@ setup_podman_helpers() {
     done
 
     local need=0
-    if podman_default_helper gvproxy && podman_default_helper "$vm_helper"; then
+    # podman also looks up the VM runner (not gvproxy) on PATH.
+    if podman_default_helper gvproxy && { podman_default_helper "$vm_helper" || command -v "$vm_helper" &>/dev/null; }; then
         need=0
     elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/$vm_helper" ]]; then
         need=1
@@ -616,7 +617,7 @@ setup_podman_machine() {
     local list name
     list="$(podman_capture machine list --format '{{.Name}} {{.Default}}')" || return 0
     if [[ -z "$list" ]]; then
-        info "Creating podman machine (${target_mib} MiB)..."
+        info "Creating podman machine (${target_mib} MiB; downloads a VM image of about 1 GB)..."
         if ! podman machine init --memory "$target_mib"; then
             warn "podman machine init failed; retry with: podman machine init --memory ${target_mib}"
             return 0
