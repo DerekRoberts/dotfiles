@@ -484,9 +484,189 @@ install_cli_tools() {
 }
 
 
+# macOS runs containers in a `podman machine` VM, which needs helper binaries
+# (gvproxy, plus krunkit for the libkrun provider or vfkit for applehv). The
+# podman-remote zip installed above has none. The upstream installer pkg puts
+# them in /opt/podman/bin, which that podman-remote does not search. The
+# default VM gets 2 GiB, too little for C++ builds such as tippecanoe.
+PODMAN_PKG_HELPER_DIR="/opt/podman/bin"
+PODMAN_MACHINE_MEMORY_MIB=8192
+
+# True if podman's default search path has helper $1. Podman looks each helper
+# up on its own, so helpers may sit in different dirs.
+podman_default_helper() {
+    local bindir dir
+    bindir="$(dirname "$(realpath "$(command -v podman)" 2>/dev/null || command -v podman)")"
+    for dir in "$bindir/../libexec/podman" \
+        /usr/local/opt/podman/libexec/podman /opt/homebrew/opt/podman/libexec/podman \
+        /opt/homebrew/bin /usr/local/bin /usr/local/libexec/podman /usr/local/lib/podman; do
+        if [[ -x "$dir/$1" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Points podman at the pkg's helpers only when its default search path lacks
+# them, via a drop-in. helper_binaries_dir replaces podman's search list, so
+# the drop-in is removed whenever it is not needed, and a helper_binaries_dir
+# set in any other containers.conf file (or CONTAINERS_CONF, which makes
+# podman read only that file) is never overridden.
+# Sets PODMAN_HELPERS_MISSING=1 when podman machine start would fail.
+PODMAN_HELPERS_MISSING=0
+setup_podman_helpers() {
+    local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/containers"
+    local conf="$cfg/containers.conf.d/50-dotfiles-podman-helpers.conf"
+    local user_conf="" f
+    local -a candidates
+    if [[ -n "${CONTAINERS_CONF:-}" ]]; then
+        candidates=("$CONTAINERS_CONF")
+    else
+        candidates=(/etc/containers/containers.conf /etc/containers/containers.conf.d/*.conf
+            "$cfg/containers.conf" "$cfg/containers.conf.d/"*.conf)
+    fi
+
+    # The VM runner depends on the provider: krunkit (libkrun, the default on
+    # Apple Silicon) or vfkit (applehv, the only one on Intel).
+    local vm_type vm_helper=krunkit
+    vm_type="$(podman_capture machine info --format '{{.Host.VMType}}')" || vm_type=""
+    if [[ "$vm_type" == "applehv" ]]; then
+        vm_helper=vfkit
+    fi
+    for f in "${candidates[@]}"; do
+        if [[ "$f" != "$conf" ]] && grep -Eqs '^[[:space:]]*["'"'"']?helper_binaries_dir["'"'"']?[[:space:]]*=' "$f"; then
+            user_conf="$f"
+            break
+        fi
+    done
+
+    local need=0
+    # podman also looks up the VM runner (not gvproxy) on PATH.
+    if podman_default_helper gvproxy && { podman_default_helper "$vm_helper" || command -v "$vm_helper" &>/dev/null; }; then
+        need=0
+    elif [[ -x "$PODMAN_PKG_HELPER_DIR/gvproxy" && -x "$PODMAN_PKG_HELPER_DIR/$vm_helper" ]]; then
+        need=1
+    elif [[ -z "$user_conf" ]]; then
+        PODMAN_HELPERS_MISSING=1
+        warn "podman machine helpers (gvproxy, $vm_helper) not found, so podman machine start will fail: install the Podman pkg (podman-installer-macos-arm64.pkg, admin rights; no Intel pkg upstream) from https://github.com/podman-container-tools/podman/releases, then re-run"
+    fi
+    if (( need )) && [[ -n "$user_conf" ]]; then
+        info "helper_binaries_dir is set in $user_conf; not pointing podman at $PODMAN_PKG_HELPER_DIR"
+        need=0
+    elif (( need )) && [[ -n "${CONTAINERS_CONF:-}" ]]; then
+        PODMAN_HELPERS_MISSING=1
+        warn "CONTAINERS_CONF is set, so podman reads only $CONTAINERS_CONF: add helper_binaries_dir = [\"$PODMAN_PKG_HELPER_DIR\"] to its [engine] section"
+        need=0
+    fi
+
+    if (( ! need )); then
+        if [[ -f "$conf" ]]; then
+            rm -f "$conf"
+            info "Removed podman helper_binaries_dir drop-in (not needed)"
+        fi
+        return 0
+    fi
+
+    local want tmp
+    want="$(printf '[engine]\nhelper_binaries_dir = ["%s"]' "$PODMAN_PKG_HELPER_DIR")"
+    if [[ "$(cat "$conf" 2>/dev/null)" != "$want" ]]; then
+        mkdir -p "$(dirname "$conf")"
+        tmp="$(mktemp "$(dirname "$conf")/.helpers.XXXXXX")"
+        printf '%s\n' "$want" > "$tmp"
+        mv -f "$tmp" "$conf"
+        success "podman helper_binaries_dir set to $PODMAN_PKG_HELPER_DIR"
+    fi
+}
+
+# Prints podman's stdout. On failure, warns with its stderr and returns 1;
+# stderr is kept out of the output, which callers parse.
+podman_capture() {
+    local errf out rc=0
+    errf="$(mktemp)"
+    out="$(podman "$@" 2>"$errf")" || rc=$?
+    if (( rc )); then
+        warn "podman $* failed: $(cat "$errf")"
+    fi
+    rm -f "$errf"
+    printf '%s' "$out"
+    return "$rc"
+}
+
+# Every podman failure here warns and returns 0: the VM is not needed by the
+# rest of setup, which must keep running.
+setup_podman_machine() {
+    is_macos || return 0
+    command -v podman &>/dev/null || return 0
+
+    setup_podman_helpers
+
+    # Never give the VM more than half the host's memory.
+    local host_bytes target_mib
+    host_bytes="$(sysctl -n hw.memsize 2>/dev/null)" || host_bytes=""
+    if [[ ! "$host_bytes" =~ ^[0-9]+$ ]]; then
+        warn "Could not read host memory (sysctl hw.memsize); skipping podman machine sizing"
+        return 0
+    fi
+    target_mib=$(( host_bytes / 1048576 / 2 ))
+    if (( target_mib >= PODMAN_MACHINE_MEMORY_MIB )); then
+        target_mib=$PODMAN_MACHINE_MEMORY_MIB
+    else
+        info "Host has $(( host_bytes / 1048576 )) MiB; podman machine capped at ${target_mib} MiB (half of RAM)"
+    fi
+
+    local list name
+    list="$(podman_capture machine list --format '{{.Name}} {{.Default}}')" || return 0
+    if [[ -z "$list" ]]; then
+        info "Creating podman machine (${target_mib} MiB; downloads a VM image of about 1 GB)..."
+        if ! podman machine init --memory "$target_mib"; then
+            warn "podman machine init failed; retry with: podman machine init --memory ${target_mib}"
+            return 0
+        fi
+        if (( PODMAN_HELPERS_MISSING )); then
+            success "podman machine created; it starts once the helpers above are installed"
+        else
+            success "podman machine created; start it with: podman machine start"
+        fi
+        return 0
+    fi
+
+    # The machine marked default; else the only one, else podman's default
+    # name. Default may be unmarked when the default connection is rootful.
+    name="$(awk '{ sub(/\*$/, "", $1) } $2 == "true" { print $1; exit }' <<< "$list")"
+    if [[ -z "$name" ]]; then
+        name="$(awk '{ sub(/\*$/, "", $1); n++; last = $1; if ($1 == "podman-machine-default") pmd = 1 }
+            END { if (n == 1) print last; else if (pmd) print "podman-machine-default" }' <<< "$list")"
+    fi
+    if [[ -z "$name" ]]; then
+        warn "No default podman machine among several; skipping memory check"
+        return 0
+    fi
+
+    local out state mem
+    out="$(podman_capture machine inspect "$name" --format '{{.State}} {{.Resources.Memory}}')" || return 0
+    read -r state mem <<< "$out"
+    if [[ ! "$mem" =~ ^[0-9]+$ ]]; then
+        warn "Unexpected podman machine inspect output for $name: $out"
+        return 0
+    fi
+
+    if (( mem >= target_mib )); then
+        info "podman machine $name has ${mem} MiB"
+    elif [[ "$state" != "stopped" ]]; then
+        # Stopping it here would kill the user's running containers.
+        warn "podman machine $name has ${mem} MiB (want ${target_mib}) and is ${state}; run: podman machine stop $name && podman machine set $name --memory ${target_mib} && podman machine start $name"
+    elif podman machine set "$name" --memory "$target_mib"; then
+        success "podman machine $name memory raised from ${mem} to ${target_mib} MiB"
+    else
+        warn "podman machine set failed; retry with: podman machine set $name --memory ${target_mib}"
+    fi
+}
+
+
 install_native_tools() {
     section "Native Dev Tools & Toolchains"
     install_cli_tools || true
+    setup_podman_machine
 
     # Podman socket
     if command -v systemctl &>/dev/null; then
@@ -689,8 +869,8 @@ Usage:
 Options:
   --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
-               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm
-               and the podman socket.
+               docker-compose, shellcheck, actionlint, uv, and more). Skips nvm,
+               the podman socket and macOS podman machine setup.
   --help, -h   Show this help
 
 Environment:
