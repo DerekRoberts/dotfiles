@@ -1,7 +1,8 @@
 #!/bin/sh
 # commit-msg hook - drop Co-authored-by trailers that credit an AI tool or a
 # GitHub noreply self-coauthor, so commits stay authored by the user. Human
-# co-authors with normal emails are kept. Block "Generated with" attribution
+# co-authors with normal emails are kept. Drop Claude Code session links too.
+# Block "Generated with" attribution
 # lines (Conventional Commits belong on PR titles, e.g. bcgov/actions/pr-validate,
 # not on local commit subjects).
 
@@ -14,6 +15,7 @@ trap 'exit 1' HUP INT TERM
 
 awk -v ai="$ai" '
     tolower($0) ~ "^co-authored-by:.*<(" ai ")>" { next }
+    tolower($0) ~ "^claude-session:" { next }
     /^$/ { blank++; next }                      # hold blank lines...
     { while (blank) { print ""; blank-- } print } # ...until text follows
 ' "$1" > "$tmp" && mv "$tmp" "$1"

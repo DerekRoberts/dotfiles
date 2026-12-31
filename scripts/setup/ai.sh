@@ -319,6 +319,7 @@ setup_github_mcp() {
 # Claude Code adapter: PreToolUse on Bash and GitHub MCP tools, merged into
 # ~/.claude/settings.json so everything else in it survives. onFailure "block"
 # makes a missing or crashing hook stop the call instead of waving it through.
+# Also turns off the attribution Claude Code adds to commits and PRs by default.
 install_claude_hook() {
     section "Claude Code Agent Guard"
 
@@ -340,6 +341,7 @@ install_claude_hook() {
             | .PreToolUse = (((.PreToolUse // []) | map(select(((.hooks // []) | map(.command)) | index($cmd) | not)))
                 + [{matcher: "Bash|mcp__.*github.*",
                     hooks: [{type: "command", command: $cmd, timeout: 10, onFailure: "block"}]}]))
+        | .attribution = {commit: "", pr: "", sessionUrl: false}
         ' "$settings" > "$tmp_file"; then
         chmod 600 "$tmp_file"
         mv -f "$tmp_file" "$settings"

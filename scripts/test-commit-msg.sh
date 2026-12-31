@@ -23,6 +23,9 @@ expect "AI trailer stripped" \
 expect "AI trailer stripped, any case" \
     $'fix: thing\n\nBody.\n\nCo-Authored-By: Claude <noreply@anthropic.com>' \
     $'fix: thing\n\nBody.'
+expect "Claude Code trailers stripped" \
+    $'fix: thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_x' \
+    $'fix: thing'
 expect "human trailer kept" \
     $'fix: thing\n\nCo-authored-by: Jane Doe <jane@example.com>\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>' \
     $'fix: thing\n\nCo-authored-by: Jane Doe <jane@example.com>'
