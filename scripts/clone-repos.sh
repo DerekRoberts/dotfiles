@@ -46,7 +46,7 @@ if [[ -z "$REPOS_FILE" ]]; then
         REPOS_FILE="$HOME/Repos/brain/config/repos.txt"
     elif [[ -f "$HOME/.config/dotfiles/repos.txt" ]]; then
         REPOS_FILE="$HOME/.config/dotfiles/repos.txt"
-    else
+    elif [[ -f "$REPO_DIR/config/repos.txt" ]]; then
         REPOS_FILE="$REPO_DIR/config/repos.txt"
     fi
 fi
@@ -167,6 +167,10 @@ clone_repos() {
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 main() {
+    if [[ -z "$REPOS_FILE" ]]; then
+        info "No repos file found (checked ~/Repos/brain/config/repos.txt, ~/.config/dotfiles/repos.txt) — skipping repo clone."
+        return 0
+    fi
     ensure_ssh_key
     if clone_repos; then
         echo "✅ Repository setup complete."

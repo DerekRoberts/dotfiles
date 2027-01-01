@@ -76,23 +76,31 @@ install_ai_wiring() {
         success "Installed ~/.gemini/GEMINI.md"
     fi
 
-    if [[ -d "$DOTFILES_DIR/config/skills" ]]; then
-        if command -v git &>/dev/null && [[ -f "$DOTFILES_DIR/.gitmodules" ]] && [[ "$(git -C "$DOTFILES_DIR" rev-parse --show-toplevel 2>/dev/null)" == "$DOTFILES_DIR" ]]; then
-            git -C "$DOTFILES_DIR" submodule update --init --recursive 2>/dev/null || true
-        fi
+    if [[ -d "$DOTFILES_DIR/config/skills" ]] \
+        && command -v git &>/dev/null \
+        && [[ -f "$DOTFILES_DIR/.gitmodules" ]] \
+        && [[ "$(git -C "$DOTFILES_DIR" rev-parse --show-toplevel 2>/dev/null)" == "$DOTFILES_DIR" ]]; then
+        git -C "$DOTFILES_DIR" submodule update --init --recursive 2>/dev/null || true
+    fi
 
-        for skill_dir in "$DOTFILES_DIR/config/skills"/*; do
+    local claude_skills="$HOME/.claude/skills"
+    mkdir -p "$claude_skills"
+
+    local BRAIN_SKILLS_DIR="${BRAIN_SKILLS_DIR:-$HOME/Repos/brain/skills}"
+    local skills_src skill_dir skill_name target_dir tmp_dir backup_dir
+    for skills_src in "$DOTFILES_DIR/config/skills" "$BRAIN_SKILLS_DIR"; do
+        [[ -d "$skills_src" ]] || continue
+        for skill_dir in "$skills_src"/*; do
             [[ -d "$skill_dir" ]] || continue
+            skill_name="$(basename "$skill_dir")"
             if [[ -z "$(ls -A "$skill_dir" 2>/dev/null)" ]]; then
-                warn "Skill directory $(basename "$skill_dir") is empty — skipping"
+                warn "Skill directory $skill_name is empty — skipping"
                 continue
             fi
-            local skill_name; skill_name="$(basename "$skill_dir")"
-            local target_dir="$HOME/.agents/skills/$skill_name"
-            local tmp_dir
+            target_dir="$HOME/.agents/skills/$skill_name"
             tmp_dir="$(mktemp -d "$HOME/.agents/skills/.${skill_name}.XXXXXX")"
             if cp -a "$skill_dir/." "$tmp_dir"; then
-                local backup_dir="${tmp_dir}.old"
+                backup_dir="${tmp_dir}.old"
                 if [[ -e "$target_dir" || -L "$target_dir" ]]; then
                     mv "$target_dir" "$backup_dir"
                 fi
@@ -102,14 +110,25 @@ install_ai_wiring() {
                     [[ -e "$backup_dir" || -L "$backup_dir" ]] && mv "$backup_dir" "$target_dir"
                     rm -rf "$tmp_dir"
                     warn "Failed to install skill $skill_name"
+                    continue
                 fi
             else
                 rm -rf "$tmp_dir"
                 warn "Failed to copy skill $skill_name"
+                continue
+            fi
+
+            # Claude Code reads personal skills from ~/.claude/skills/<name> and follows
+            # symlinks, so link each of our skills to the one real copy. Anything else
+            # in that directory (including synced/, which claude.ai owns) is left alone.
+            if [[ -e "$claude_skills/$skill_name" && ! -L "$claude_skills/$skill_name" ]]; then
+                warn "$claude_skills/$skill_name is a real directory — leaving it alone"
+            else
+                ln -sfn "$target_dir" "$claude_skills/$skill_name"
             fi
         done
-        success "AI skills installed"
-    fi
+    done
+    success "AI skills installed and linked (~/.agents/skills, ~/.claude/skills)"
 
     # Both Antigravity lookup paths point at the one real skills directory.
     # Link directly rather than chaining, so neither can become a cycle.
@@ -121,23 +140,6 @@ install_ai_wiring() {
         fi
         ln -sfn "$HOME/.agents/skills" "$link"
     done
-
-    # Claude Code reads personal skills from ~/.claude/skills/<name> and follows
-    # symlinks, so link each of our skills to the one real copy. Anything else
-    # in that directory (including synced/, which claude.ai owns) is left alone.
-    local claude_skills="$HOME/.claude/skills" name
-    mkdir -p "$claude_skills"
-    for skill_dir in "$DOTFILES_DIR/config/skills"/*; do
-        [[ -d "$skill_dir" ]] || continue
-        name="$(basename "$skill_dir")"
-        [[ -d "$HOME/.agents/skills/$name" ]] || continue
-        if [[ -e "$claude_skills/$name" && ! -L "$claude_skills/$name" ]]; then
-            warn "$claude_skills/$name is a real directory — leaving it alone"
-            continue
-        fi
-        ln -sfn "$HOME/.agents/skills/$name" "$claude_skills/$name"
-    done
-    success "Claude Code skills linked (~/.claude/skills)"
 
     # Tool user-level rules locations (see README for doc links).
     install_rules_file "$INSTRUCTIONS_FILE" "$HOME/.claude/rules/dotfiles.md"

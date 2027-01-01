@@ -67,7 +67,7 @@ source ~/.bashrc
 | `UPDATE` | `0` | Set `UPDATE=1` to re-check GitHub CLI tools (`scripts/setup/dev.sh --tools`), `oc` and `helm` |
 | `OC_VERSION` | `latest` | Override version tag for `oc` |
 | `HELM_VERSION` | `latest` | Override version tag for `helm` (e.g. `v4.3.1`) |
-| `DOTFILES_REPOS_FILE` | *(auto)* | Override repos file for `scripts/clone-repos.sh` (defaults to `~/Repos/brain/config/repos.txt`, `~/.config/dotfiles/repos.txt`, then `config/repos.txt`) |
+| `DOTFILES_REPOS_FILE` | *(auto)* | Override repos file for `scripts/clone-repos.sh` (defaults to `~/Repos/brain/config/repos.txt`, then `~/.config/dotfiles/repos.txt`) |
 | `BACKUP_LABEL_PREFIX` | `DT14-BACKUP` | Partition label prefix matched by `dt14-backup` and `dev.sh` |
 | `BACKUP_MARKER_FILE` | `.dt14-backup-target` | Marker file required on backup target media |
 | `BACKUP_NOTIFY_TITLE` | `dt14 media backup` / `dt14 Dropbox backup` | Desktop notification title for backup scripts |
@@ -77,9 +77,9 @@ source ~/.bashrc
 
 The rules live in one place each; this README links to them instead of restating them.
 
-- **Policy:** [`config/instructions.md`](config/instructions.md) (Hard Stops, Ready checklist, Planning, Engineering; kept small so the combined always-loaded file is not truncated, with reference detail in the [`pr-workflow`](config/skills/pr-workflow/SKILL.md) skill), [`DerekRoberts/brain` `config/instructions.md`](https://github.com/DerekRoberts/brain/blob/main/config/instructions.md) (Portfolio & Bot Lanes, when `~/Repos/brain` is present), plus [`config/personal.md`](config/personal.md) for tone. Skills in [`config/skills/`](config/skills/) load on demand.
+- **Policy:** [`config/instructions.md`](config/instructions.md) (Hard Stops, Ready checklist, Planning, Engineering; kept small so the combined always-loaded file is not truncated, with reference detail in the [`pr-workflow`](config/skills/pr-workflow/SKILL.md) skill), [`DerekRoberts/brain` `config/instructions.md`](https://github.com/DerekRoberts/brain/blob/main/config/instructions.md) (Portfolio & Bot Lanes, when `~/Repos/brain` is present), plus [`config/personal.md`](config/personal.md) for tone. Generic skills live in [`config/skills/`](config/skills/); portfolio/BC Gov skills live in [`DerekRoberts/brain` `skills/`](https://github.com/DerekRoberts/brain/tree/main/skills) and load automatically when `~/Repos/brain` is present.
 - **Reminder hook:** [`config/agent-guard/agent-guard.sh`](config/agent-guard/agent-guard.sh), installed as `~/.local/bin/agent-guard`. It denies the plain forms of the Hard Stops (merges, force-pushes, tags, comments, reviews, reopens, deletes, settings, secrets) and tells the agent to ask the user. It also denies `gh pr create` without an issue reference (`Closes #N`/`Refs #N`) unless prefixed `AGENT_GUARD_NO_ISSUE=1`. A reminder, not a sandbox. The rules read best as examples in [`scripts/test-agent-guard.sh`](scripts/test-agent-guard.sh). Claude Code is wired through `config/agent-guard/claude-hook.sh`; other tools can call `agent-guard shell "<command>" [cwd]` or `agent-guard mcp <tool> <args-json>` from their own pre-command hook.
-- **Git hooks:** [`config/hooks/`](config/hooks/), installed to `~/.githooks`: gitleaks on pre-commit, no direct pushes to `main`/`master` on pre-push, and on commit-msg unwanted `Co-authored-by` trailers (AI tools and `*@users.noreply.github.com`) dropped plus `Generated with` lines blocked. Conventional Commits are enforced on **PR titles** where CI uses [`bcgov/actions/pr-validate`](https://github.com/bcgov/actions/tree/main/pr-validate), not on local commit subjects. Cloud agents do not install these hooks; paste the [`cloud-agent-kickoff`](config/skills/cloud-agent-kickoff/SKILL.md) standing block into every handoff (it links to [`config/instructions.md`](config/instructions.md) Hard Stops instead of restating hook-enforced rules).
+- **Git hooks:** [`config/hooks/`](config/hooks/), installed to `~/.githooks`: gitleaks on pre-commit, no direct pushes to `main`/`master` on pre-push, and on commit-msg unwanted `Co-authored-by` trailers (AI tools and `*@users.noreply.github.com`) dropped plus `Generated with` lines blocked. Conventional Commits are enforced on **PR titles** where CI uses [`bcgov/actions/pr-validate`](https://github.com/bcgov/actions/tree/main/pr-validate), not on local commit subjects. Cloud agents do not install these hooks; paste the [`cloud-agent-kickoff`](https://github.com/DerekRoberts/brain/blob/main/skills/cloud-agent-kickoff/SKILL.md) standing block into every handoff (it links to [`config/instructions.md`](config/instructions.md) Hard Stops instead of restating hook-enforced rules).
 - **Shell:** [`config/bashrc`](config/bashrc) unsets ambient `GITHUB_TOKEN`/`GH_TOKEN` for agents.
 
 `scripts/setup/ai.sh` installs Claude Code via the official native installer (`https://claude.ai/install.sh`), concatenates `config/instructions.md`, `~/Repos/brain/config/instructions.md` (when present), and `config/personal.md` into `~/.local/share/dotfiles/instructions.md`, and installs it for each tool:
@@ -165,26 +165,22 @@ Save a copy of your `~/.config/restic/password` passphrase in your password mana
 │   ├── instructions.md                # Unified AI agent instructions & guardrails
 │   ├── personal.md                    # Personal tone & taste, appended to instructions.md
 │   ├── skills/
-│   │   ├── apply-maintenance-mode/    # Draft: take over an app, then maintenance mode
 │   │   ├── ci-standards/              # CI and GitHub Actions authoring rules
-│   │   ├── cloud-agent-kickoff/       # Standing wishes for cloud-agent handoffs
 │   │   ├── derive-uat-checklist/      # UAT checklist and tests from app material
-│   │   ├── handle-my-tasks/           # "Handle my tasks": Project 16 items built by Sonnet workers
 │   │   ├── independent-review/        # Fresh reviewer reads the full diff before Ready
 │   │   ├── podman-runner/             # Containerized execution & resource limits
 │   │   ├── preflight/                 # Ground external prompts against reality
 │   │   └── verify-against-brief/      # Check PRs against the brief before Ready
 │   ├── kde/
 │   │   └── user-places.xbel           # Dolphin sidebar bookmarks
-│   ├── systemd/
-│   │   ├── dotfiles-update.service     # User systemd service for updates
-│   │   ├── dt14-dropbox-mirror.service # Oneshot rclone sync service
-│   │   ├── dt14-dropbox-mirror.timer   # 2-hourly Dropbox backup timer
-│   │   ├── dt14-media-backup.service   # Oneshot restic media backup service
-│   │   ├── dt14-media-backup.timer     # Daily restic media backup timer
-│   │   ├── kio-trash-sync.path         # Watches Trash dir for external/Flatpak changes
-│   │   └── kio-trash-sync.service      # Syncs KDE trashrc empty status
-│   └── repos.txt                      # Repositories cloned during dev setup
+│   └── systemd/
+│       ├── dotfiles-update.service     # User systemd service for updates
+│       ├── dt14-dropbox-mirror.service # Oneshot rclone sync service
+│       ├── dt14-dropbox-mirror.timer   # 2-hourly Dropbox backup timer
+│       ├── dt14-media-backup.service   # Oneshot restic media backup service
+│       ├── dt14-media-backup.timer     # Daily restic media backup timer
+│       ├── kio-trash-sync.path         # Watches Trash dir for external/Flatpak changes
+│       └── kio-trash-sync.service      # Syncs KDE trashrc empty status
 ├── scripts/
 │   ├── setup/                         # Modular setup subsystem scripts
 │   │   ├── core.sh                    # Shell profiles, XDG dirs, systemd, Dolphin places & MIME defaults
