@@ -55,10 +55,10 @@ Default (no flags): full dev stack, same as --dev.
 
 Options:
   --dev       Full developer stack: Node LTS, CLI tools, Chrome, VLC, Yakuake, Insync,
-              Antigravity hub, Cursor, Grok Bot, oc, Ponytail, GitHub MCP, and repositories
+              Antigravity hub, Grok Bot, Claude Code, oc, GitHub MCP, and repositories
               (macOS: CLI tools, Python via uv, Podman + VM, repositories)
   --desktop   Minimal desktop essentials: Chrome, VLC, and Insync
-  --ai        Configure AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
+  --ai        Configure AI assistant environment only (~/.gemini, ~/.agents/skills, Claude Code, GitHub MCP)
   --help, -h  Show this help
 
 Environment variables:
@@ -155,13 +155,8 @@ else
     echo "Profile: desktop (essentials)"
 fi
 
-if command -v kbuildsycoca6 &>/dev/null; then
-    kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
-fi
-
-if command -v systemctl &>/dev/null && systemctl --user is-active plasma-plasmashell &>/dev/null; then
-    systemctl --user restart plasma-plasmashell >/dev/null 2>&1 || true
-fi
+rebuild_ksycoca
+plasmashell_restart
 
 echo ""
 echo "✅ Setup complete!"

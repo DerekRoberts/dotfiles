@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # updown — Workstation silent maintenance
 # Stages rpm-ostree upgrade, updates flatpaks, updates third-party binaries,
-# and updates the Antigravity hub, Cursor, and Grok Bot.
+# and updates the Antigravity hub and Grok Bot.
 #
 # Usage:
 #   updown                 — run updates then power off (default / interactive)
@@ -66,9 +66,6 @@ LOG_PREFIX="[updown] "
 info()    { echo "${LOG_PREFIX}$*"; }
 success() { echo "${LOG_PREFIX}✓ $*"; }
 warn()    { echo "${LOG_PREFIX}⚠ $*" >&2; }
-
-# Timeouts for every curl here, so one stalled host can't hold up the run.
-CURL_FILE=(--connect-timeout 10 --max-time 900)
 
 # ── Run log ──────────────────────────────────────────────────────────────────
 # Every run, background or interactive, is also written to UPDOWN_LOG with a
@@ -197,37 +194,6 @@ step_antigravity() {
     fi
 }
 
-# 6. Cursor. Writes cursor.AppImage and the cursor.url stamp.
-step_cursor() {
-    local cursor_bin="${HOME}/.local/bin/cursor.AppImage"
-    local stamp_file="${HOME}/.local/share/dotfiles/cursor.url"
-    local latest_url
-    if [[ ! -x "$cursor_bin" ]]; then
-        info "Cursor not installed — skipping"
-        return 0
-    fi
-    info "Checking Cursor for updates..."
-    latest_url="$(cursor_latest_url || true)"
-
-    if [[ -z "$latest_url" ]]; then
-        warn "Cursor URL missing or outside $CURSOR_URL_PREFIX — skipping update"
-    elif [[ -f "$stamp_file" ]] && [[ "$(cat "$stamp_file")" == "$latest_url" ]]; then
-        success "Cursor is up to date"
-    else
-        info "Updating Cursor..."
-        if curl -L -fsS "${CURL_FILE[@]}" "$latest_url" -o "${cursor_bin}.tmp"; then
-            mv "${cursor_bin}.tmp" "$cursor_bin"
-            chmod +x "$cursor_bin"
-            mkdir -p "$(dirname "$stamp_file")"
-            echo "$latest_url" > "$stamp_file"
-            success "Cursor updated"
-        else
-            warn "Cursor update failed (download error)"
-            rm -f "${cursor_bin}.tmp"
-        fi
-    fi
-}
-
 # 6b. Grok Bot (user-dropped AppImage in ~/Downloads). Writes grok-bot.AppImage,
 # its sha256 stamp and environment.d/appimage.conf.
 step_grok() {
@@ -291,7 +257,6 @@ if is_linux; then
     bg_step flatpak-user   step_flatpak_user
     bg_step flatpak-system step_flatpak_system
     bg_step antigravity    step_antigravity
-    bg_step cursor         step_cursor
     bg_step grok           step_grok
 fi
 bg_step tools          step_tools

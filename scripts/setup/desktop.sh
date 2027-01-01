@@ -61,7 +61,7 @@ appletsrc, profile = sys.argv[1], sys.argv[2]
 if profile == "desktop":
     ordering = "google-chrome.desktop,org.kde.dolphin.desktop,org.kde.discover.desktop,systemsettings.desktop"
 else:
-    ordering = "antigravity.desktop,cursor.desktop,grok-bot.desktop,org.kde.discover.desktop,org.kde.dolphin.desktop,google-chrome.desktop,systemsettings.desktop"
+    ordering = "antigravity.desktop,grok-bot.desktop,org.kde.discover.desktop,org.kde.dolphin.desktop,google-chrome.desktop,systemsettings.desktop"
 
 # Read-only discovery of kickoff applet ids and activity uuids.
 applet_ids, activity_ids = [], []
@@ -167,23 +167,21 @@ configure_notifications() {
         return
     fi
 
-    info "Configuring KDE notification rules (silencing Antigravity and Cursor)..."
+    info "Configuring KDE notification rules (silencing Antigravity)..."
     local NOTIFY_CONFIG="$HOME/.config/plasmanotifyrc"
     local NOTIFY_DIR; NOTIFY_DIR="$(dirname "$NOTIFY_CONFIG")"
     mkdir -p "$NOTIFY_DIR"
     # Edit a copy and swap it in, so a crash mid-write can't truncate the live file.
     local TMP_NOTIFY; TMP_NOTIFY="$(mktemp -p "$NOTIFY_DIR" .plasmanotifyrc.tmp.XXXXXX)"
     [[ -f "$NOTIFY_CONFIG" ]] && cp -f "$NOTIFY_CONFIG" "$TMP_NOTIFY"
-    local app key
-    for app in antigravity cursor; do
-        kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key Seen true
-        for key in ShowPopups ShowInHistory ShowBadges; do
-            kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key "$key" false
-        done
+    local app="antigravity" key
+    kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key Seen true
+    for key in ShowPopups ShowInHistory ShowBadges; do
+        kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key "$key" false
     done
     chmod 600 "$TMP_NOTIFY"
     mv -f "$TMP_NOTIFY" "$NOTIFY_CONFIG"
-    success "KDE notifications silenced for Antigravity and Cursor"
+    success "KDE notifications silenced for Antigravity"
 }
 
 # ── Main ─────────────────────────────────────────────────────────────────────

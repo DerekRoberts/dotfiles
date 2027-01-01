@@ -139,132 +139,54 @@ install_ai_wiring() {
     done
     success "Claude Code skills linked (~/.claude/skills)"
 
-    # Global Cursor instructions: user-scoped local plugin only (not per-checkout).
-    local CURSOR_USER_DIR="$HOME/.config/Cursor/User"
-    if is_macos; then
-        CURSOR_USER_DIR="$HOME/Library/Application Support/Cursor/User"
-    fi
-    if [[ -f "$INSTRUCTIONS_FILE" ]]; then
-        info "Configuring Cursor instructions..."
-        install_cursor_global_instructions "$INSTRUCTIONS_FILE"
-        success "Cursor instructions installed (~/.cursor/plugins/local/dotfiles)"
-    fi
-
-    # Other tools' user-level rules locations (see README for doc links).
+    # Tool user-level rules locations (see README for doc links).
     install_rules_file "$INSTRUCTIONS_FILE" "$HOME/.claude/rules/dotfiles.md"
     install_managed_block "$INSTRUCTIONS_FILE" "$HOME/.config/kilo/AGENTS.md"
-
-    info "Configuring Cursor default workspace paths and update settings..."
-    local CURSOR_SETTINGS="$CURSOR_USER_DIR/settings.json"
-    mkdir -p "$CURSOR_USER_DIR"
-    if [[ ! -s "$CURSOR_SETTINGS" ]]; then
-        echo "{}" > "$CURSOR_SETTINGS"
-    fi
-    # Parse JSONC string-aware (preserving URLs/strings with //), merge settings, and write back formatted JSON
-    local tmp_file
-    tmp_file="$(mktemp "${CURSOR_SETTINGS%/*}/settings.XXXXXX")"
-    local manage_cursor_updates="0"
-    if is_linux; then
-        manage_cursor_updates="1"
-    fi
-    if python3 -c '
-import json, re, sys
-
-settings_path, out_path, manage_updates = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
-try:
-    with open(settings_path, "r", encoding="utf-8") as f:
-        text = f.read()
-except FileNotFoundError:
-    text = "{}"
-
-# Strip comments (single-line and multi-line) while preserving quoted strings
-text = re.sub(r"(\"(?:\\.|[^\"\\])*\")|//[^\r\n]*|/\*[\s\S]*?\*/", lambda m: m.group(1) or "", text)
-# Strip trailing commas before closing braces/brackets while preserving quoted strings
-text = re.sub(r"(\"(?:\\.|[^\"\\])*\")|,\s*([\]}])", lambda m: m.group(1) or m.group(2), text)
-
-data = json.loads(text) if text.strip() else {}
-data.update({
-    "git.defaultCloneDirectory": "~/Repos",
-    "files.dialog.defaultPath": "~/Repos",
-})
-if manage_updates:
-    data["update.mode"] = "none"
-
-with open(out_path, "w", encoding="utf-8") as f:
-    json.dump(data, f, indent=4)
-    f.write("\n")
-' "$CURSOR_SETTINGS" "$tmp_file" "$manage_cursor_updates"; then
-        mv -f "$tmp_file" "$CURSOR_SETTINGS"
-        success "Cursor default project paths and update settings configured"
-    else
-        rm -f "$tmp_file"
-        warn "Failed to update Cursor settings"
-        return 1
-    fi
 }
 
 # ── Agent Guard ──────────────────────────────────────────────────────────────
 
-# Tool-neutral Hard Stops check (~/.local/bin/agent-guard) plus the Cursor
-# adapter. Merges our entries into ~/.cursor/hooks.json so other hooks survive.
+# Tool-neutral Hard Stops check (~/.local/bin/agent-guard).
 install_agent_guard() {
     section "Agent Guard"
 
     local src="$DOTFILES_DIR/config/agent-guard"
     install_copy "$src/agent-guard.sh" "$HOME/.local/bin/agent-guard"
     success "Installed agent-guard → $HOME/.local/bin/agent-guard"
-
-    if ! command -v jq &>/dev/null; then
-        warn "jq not found — skipping the Cursor adapter"
-        return 0
-    fi
-    local dest_json="$HOME/.cursor/hooks.json"
-    install_copy "$src/cursor-hook.sh" "$HOME/.cursor/hooks/agent-guard.sh"
-    [[ -s "$dest_json" ]] || echo '{"version": 1, "hooks": {}}' > "$dest_json"
-
-    local tmp_file
-    tmp_file="$(mktemp "$HOME/.cursor/hooks.XXXXXX")"
-    if jq --slurpfile ours "$src/cursor-hooks.json" '
-        .version = 1
-        | .hooks = reduce ($ours[0].hooks | to_entries[]) as $e ((.hooks // {});
-            .[$e.key] = (((.[$e.key] // []) | map(select(.command != $e.value[0].command))) + $e.value))
-        ' "$dest_json" > "$tmp_file"; then
-        chmod 644 "$tmp_file"
-        mv -f "$tmp_file" "$dest_json"
-        success "Cursor adapter installed → $dest_json"
-    else
-        rm -f "$tmp_file"
-        warn "Failed to merge Cursor hooks into $dest_json"
-        return 1
-    fi
 }
 
-# ── Ponytail Plugin & Rules ──────────────────────────────────────────────────
+# ── Claude Code CLI ──────────────────────────────────────────────────────────
 
-install_ponytail() {
-    section "Ponytail (Lazy Senior Dev)"
+install_claude_code() {
+    section "Claude Code CLI"
 
-    # Pinned to a commit: this file becomes standing instructions for every
-    # agent session, so it must not change under us when upstream moves main.
-    # Bump PONYTAIL_REF deliberately after reading the diff.
-    local PONYTAIL_REF="2ed6c52c9d7e5e56942508591085fd45dea277d3"
-
-    info "Configuring Ponytail for Cursor..."
-    local CURSOR_RULES_DIR="$HOME/.cursor/rules"
-    mkdir -p "$CURSOR_RULES_DIR"
-    if [[ -f "$CURSOR_RULES_DIR/ponytail.mdc" ]]; then
-        success "Cursor rule already present"
-    else
-        local PONYTAIL_URL="https://raw.githubusercontent.com/DietrichGebert/ponytail/${PONYTAIL_REF}/.cursor/rules/ponytail.mdc"
-        if curl -fsSL "$PONYTAIL_URL" -o "$CURSOR_RULES_DIR/ponytail.mdc.tmp" \
-            && [[ -s "$CURSOR_RULES_DIR/ponytail.mdc.tmp" ]]; then
-            mv -f "$CURSOR_RULES_DIR/ponytail.mdc.tmp" "$CURSOR_RULES_DIR/ponytail.mdc"
-            success "Cursor rule downloaded to $CURSOR_RULES_DIR/ponytail.mdc"
-        else
-            rm -f "$CURSOR_RULES_DIR/ponytail.mdc.tmp"
-            warn "Failed to download Cursor rule"
-        fi
+    if command -v claude &>/dev/null || [[ -x "$HOME/.local/bin/claude" ]]; then
+        success "Claude Code already installed"
+        return 0
     fi
+
+    if ! command -v curl &>/dev/null; then
+        warn "curl not found — skipping Claude Code install"
+        return 0
+    fi
+
+    info "Installing Claude Code via official native installer..."
+    local tmp_script
+    tmp_script="$(mktemp "${TMPDIR:-/tmp}/claude-install.XXXXXX")"
+    if curl -fsSL --connect-timeout 10 --max-time 60 --retry 2 "https://claude.ai/install.sh" -o "$tmp_script" \
+        && [[ -s "$tmp_script" ]]; then
+        if bash "$tmp_script"; then
+            if command -v restorecon &>/dev/null && [[ -e "$HOME/.local/bin/claude" ]]; then
+                restorecon "$HOME/.local/bin/claude" 2>/dev/null || true
+            fi
+            success "Claude Code installed (~/.local/bin/claude)"
+        else
+            warn "Claude Code installer exited with an error"
+        fi
+    else
+        warn "Failed to download Claude Code installer (https://claude.ai/install.sh)"
+    fi
+    rm -f "$tmp_script"
 }
 
 # ── GitHub MCP Server ────────────────────────────────────────────────────────
@@ -358,8 +280,8 @@ usage() {
 Usage:
   scripts/setup/ai.sh [OPTIONS]
 
-Configures AI assistant environments, prompt instructions, agent skills,
-agent-guard, Ponytail plugin/rules, and GitHub MCP server.
+Configures AI assistant environments, Claude Code CLI, prompt instructions,
+agent skills, agent-guard, and GitHub MCP server.
 
 Options:
   --help, -h   Show this help
@@ -382,10 +304,10 @@ main() {
     esac
 
     echo "=== Configuring AI Assistant Environment ==="
+    install_claude_code
     install_ai_wiring
     install_agent_guard
     install_claude_hook
-    install_ponytail
     setup_github_mcp
     success "AI assistant configuration complete"
 }

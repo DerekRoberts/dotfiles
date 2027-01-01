@@ -59,36 +59,6 @@ install_copy() {
     install -m "$mode" "$src" "$dest"
 }
 
-# Cursor global instructions (this machine, all projects). Never into a checkout.
-# ~/.cursor/plugins/local/dotfiles/rules/*.mdc — user-scoped plugin rules loader.
-install_cursor_global_instructions() {
-    local src="$1"
-    local plugin="${HOME}/.cursor/plugins/local/dotfiles"
-    local dest tmp
-    [[ -f "$src" ]] || return 1
-    mkdir -p "$plugin/.cursor-plugin" "$plugin/rules"
-    rm -f "${HOME}/.cursor/rules/dotfiles.mdc" "${HOME}/.cursor/rules/RULE.md"
-
-    tmp="$(mktemp "$plugin/.cursor-plugin/plugin.XXXXXX")"
-    printf '%s\n' '{"name":"dotfiles","description":"Global AI agent instructions from dotfiles","version":"1.0.0"}' > "$tmp"
-    chmod 644 "$tmp"
-    mv -f "$tmp" "$plugin/.cursor-plugin/plugin.json"
-
-    dest="$plugin/rules/instructions.mdc"
-    tmp="$(mktemp "${dest}.XXXXXX")"
-    {
-        printf '%s\n' '---' \
-            'description: Global AI agent instructions and guardrails from dotfiles' \
-            'globs:' \
-            'alwaysApply: true' \
-            '---' \
-            ''
-        cat "$src"
-    } > "$tmp"
-    chmod 644 "$tmp"
-    mv -f "$tmp" "$dest"
-}
-
 # ── Download guards ──────────────────────────────────────────────────────────
 #
 # Nothing here is a substitute for signature verification; these guards only
@@ -125,20 +95,6 @@ verify_sha256() {
 
 # ── Upstream endpoints ───────────────────────────────────────────────────────
 
-CURSOR_DOWNLOAD_API='https://www.cursor.com/api/download?platform=linux-x64&releaseTrack=latest'
-CURSOR_URL_PREFIX='https://downloads.cursor.com/'
-
-# Resolve the current Cursor AppImage URL. The API response decides what we
-# fetch and mark executable, so refuse anything that isn't on Cursor's CDN.
-cursor_latest_url() {
-    local url
-    url="$(curl -fsSL --connect-timeout 10 --max-time 20 "$CURSOR_DOWNLOAD_API" \
-        | grep -o '"downloadUrl":"[^"]*"' | cut -d'"' -f4 || true)"
-    require_url_prefix "$url" "$CURSOR_URL_PREFIX" || return 1
-    printf '%s\n' "$url"
-}
-
-
 # Stop this user's processes whose command line contains one of the patterns.
 # Used before replacing a managed binary. Skips this shell and its parent so
 # `pkill -f` cannot match the updater's own argv. No match is not an error.
@@ -156,7 +112,7 @@ kill_running_apps() {
 
 # Newest Grok Bot AppImage the user dropped in ~/Downloads (browser fetch from
 # https://x.ai/bot / https://cursor.com/download/bot). There is no stable
-# unauthenticated AppImage URL to anchor the way Cursor's API is anchored.
+# unauthenticated AppImage URL to anchor.
 grok_bot_downloads_appimage() {
     local f newest="" glob_state
     glob_state="$(shopt -p nullglob)"
@@ -424,17 +380,6 @@ prompt_reboot_for_ostree() {
             ;;
     esac
 }
-
-# ── Icon themes ──────────────────────────────────────────────────────────────
-
-# The Insync installer used to copy its icons into directories that shadow the
-# system icon themes: ~/.local/share/icons/{breeze,breeze-dark} holding only
-# status icons and no index.theme, plus hicolor's size directories dumped into
-# ~/.icons, where each name is read as a theme. A theme directory that ranks
-# ahead of /usr/share/icons but has no index.theme makes every lookup against
-# that theme fail — which is what leaves the Dolphin launcher icon blank.
-# Insync's icons belong in hicolor alone; every theme already falls back to it.
-# Move offenders aside rather than deleting, in case something else landed there.
 
 # ── KDE ──────────────────────────────────────────────────────────────────────
 

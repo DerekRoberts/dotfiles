@@ -55,7 +55,7 @@ source ~/.bashrc
 | **Developer CLI Suite** (`gh`, `jq`, `gitleaks`, `shellcheck`, `actionlint`, `uv`, `docker-compose`, `oc`, `helm`; plus Podman and `python3` on Apple Silicon Macs) | ❌ | ✅ |
 | **Podman VM on macOS** (points podman at the Podman installer pkg's VM helpers when it can't find its own, and creates and starts the `podman machine` VM with, or raises a stopped one to, 8 GiB, at most half of RAM, warning with the exact command when it can't; full `setup.sh`/`dev.sh` run only, not `--tools`) | ❌ | ✅ |
 | **Node.js LTS** (via NVM) | ❌ | ✅ |
-| **AI Assistants & Prompt Rules** (Cursor, Grok Bot, Antigravity Hub, Ponytail) | ❌ | ✅ |
+| **AI Assistants & Prompt Rules** (Claude Code, Grok Bot, Antigravity Hub) | ❌ | ✅ |
 | **Drop-Down Terminal** (Yakuake) | ❌ | ✅ |
 | **GitHub Work Repositories** (`~/Repos`) | ❌ | ✅ |
 
@@ -73,17 +73,16 @@ source ~/.bashrc
 The rules live in one place each; this README links to them instead of restating them.
 
 - **Policy:** [`config/instructions.md`](config/instructions.md) (Hard Stops, Ready checklist, Planning, Engineering; kept small so the combined always-loaded file is not truncated, with reference detail in the [`pr-workflow`](config/skills/pr-workflow/SKILL.md) skill), [`DerekRoberts/brain` `config/instructions.md`](https://github.com/DerekRoberts/brain/blob/main/config/instructions.md) (Portfolio & Bot Lanes, when `~/Repos/brain` is present), plus [`config/personal.md`](config/personal.md) for tone. Skills in [`config/skills/`](config/skills/) load on demand.
-- **Reminder hook:** [`config/agent-guard/agent-guard.sh`](config/agent-guard/agent-guard.sh), installed as `~/.local/bin/agent-guard`. It denies the plain forms of the Hard Stops (merges, force-pushes, tags, comments, reviews, reopens, deletes, settings, secrets) and tells the agent to ask the user. It also denies `gh pr create` without an issue reference (`Closes #N`/`Refs #N`) unless prefixed `AGENT_GUARD_NO_ISSUE=1`. A reminder, not a sandbox. The rules read best as examples in [`scripts/test-agent-guard.sh`](scripts/test-agent-guard.sh). Cursor is wired through `config/agent-guard/cursor-hooks.json`; other tools can call `agent-guard shell "<command>" [cwd]` or `agent-guard mcp <tool> <args-json>` from their own pre-command hook.
+- **Reminder hook:** [`config/agent-guard/agent-guard.sh`](config/agent-guard/agent-guard.sh), installed as `~/.local/bin/agent-guard`. It denies the plain forms of the Hard Stops (merges, force-pushes, tags, comments, reviews, reopens, deletes, settings, secrets) and tells the agent to ask the user. It also denies `gh pr create` without an issue reference (`Closes #N`/`Refs #N`) unless prefixed `AGENT_GUARD_NO_ISSUE=1`. A reminder, not a sandbox. The rules read best as examples in [`scripts/test-agent-guard.sh`](scripts/test-agent-guard.sh). Claude Code is wired through `config/agent-guard/claude-hook.sh`; other tools can call `agent-guard shell "<command>" [cwd]` or `agent-guard mcp <tool> <args-json>` from their own pre-command hook.
 - **Git hooks:** [`config/hooks/`](config/hooks/), installed to `~/.githooks`: gitleaks on pre-commit, no direct pushes to `main`/`master` on pre-push, and on commit-msg unwanted `Co-authored-by` trailers (AI tools and `*@users.noreply.github.com`) dropped plus `Generated with` lines blocked. Conventional Commits are enforced on **PR titles** where CI uses [`bcgov/actions/pr-validate`](https://github.com/bcgov/actions/tree/main/pr-validate), not on local commit subjects. Cloud agents do not install these hooks; paste the [`cloud-agent-kickoff`](config/skills/cloud-agent-kickoff/SKILL.md) standing block into every handoff (it links to [`config/instructions.md`](config/instructions.md) Hard Stops instead of restating hook-enforced rules).
-- **Shell:** [`config/bashrc`](config/bashrc) unsets ambient `GITHUB_TOKEN`/`GH_TOKEN` for agents and restores the user's git identity when a tool rewrites `~/.gitconfig`.
+- **Shell:** [`config/bashrc`](config/bashrc) unsets ambient `GITHUB_TOKEN`/`GH_TOKEN` for agents.
 
-`scripts/setup/ai.sh` concatenates `config/instructions.md`, `~/Repos/brain/config/instructions.md` (when present), and `config/personal.md` into `~/.local/share/dotfiles/instructions.md` and installs it for each tool:
+`scripts/setup/ai.sh` installs Claude Code via the official native installer (`https://claude.ai/install.sh`), concatenates `config/instructions.md`, `~/Repos/brain/config/instructions.md` (when present), and `config/personal.md` into `~/.local/share/dotfiles/instructions.md`, and installs it for each tool:
 
 | Tool | Installed to | Docs |
 | :--- | :--- | :--- |
 | Antigravity | `~/.gemini/GEMINI.md` | |
-| Cursor | `~/.cursor/plugins/local/dotfiles/rules/instructions.mdc` (always-apply plugin rule) | |
-| Claude Code | `~/.claude/rules/dotfiles.md`, our skills linked into `~/.claude/skills/`, and the agent-guard hook merged into `~/.claude/settings.json` | [User-level rules](https://code.claude.com/docs/en/memory), [hooks](https://code.claude.com/docs/en/hooks), [skills](https://code.claude.com/docs/en/skills) |
+| Claude Code | `~/.local/bin/claude` (self-updating native installer), `~/.claude/rules/dotfiles.md`, our skills linked into `~/.claude/skills/`, and the agent-guard hook merged into `~/.claude/settings.json` | [Setup](https://code.claude.com/docs/en/setup), [User-level rules](https://code.claude.com/docs/en/memory), [hooks](https://code.claude.com/docs/en/hooks), [skills](https://code.claude.com/docs/en/skills) |
 | Kilo | managed block in `~/.config/kilo/AGENTS.md` (other content kept) | [Global instructions](https://kilo.ai/docs/customize/custom-instructions) |
 
 Humans can bypass a hook in an emergency with `git commit --no-verify`, or a shell wrapper with the `command` builtin.
@@ -101,26 +100,24 @@ verified; the rest is documented here rather than left implicit.
 | `oc` | **sha256 verified** | Red Hat publishes `sha256sum.txt` per release; a mismatch aborts the install. |
 | `helm` | **sha256 verified** | Downloaded from `get.helm.sh`, which publishes a `.sha256sum` per tarball; a missing checksum or a mismatch aborts the install. |
 | `jq`, `gh`, `gitleaks`, `docker-compose`, `shellcheck`, `actionlint`, `uv` | TLS only | GitHub release assets, resolved from the `/releases/latest` redirect. No upstream checksums. Archives are rejected if their members are absolute, traversing, or link outside the extraction directory. |
-| Cursor AppImage | TLS + URL anchored | The download URL comes from Cursor's API and must sit under `https://downloads.cursor.com/`. |
 | Grok Bot AppImage | User-supplied file | Copied from `~/Downloads/Grok_Bot_*.AppImage` (browser download from `https://x.ai/bot` / `https://cursor.com/download/bot`). No unauthenticated AppImage URL to pin. `.deb`/`.rpm` are unused on Kinoite. |
 | Antigravity hub | TLS + URL anchored | URL scraped from the download page, must be under `storage.googleapis.com/antigravity-public/`; archive checked for path traversal. |
+| Claude Code CLI | TLS only | Installed once via Anthropic's official native installer (`https://claude.ai/install.sh`) to `~/.local/bin/claude`; self-updates in the background. |
 | Insync | TLS + URL anchored + digest | URL anchored to `cdn.insynchq.com`. **Insync ships unsigned RPMs** (no `SIGPGP`/`RSAHEADER`), so there is nothing to verify against a key. `rpmkeys --checksig` confirms the package's own digests, and the installed hash is recorded to `~/.local/share/dotfiles/insync.sha256`. |
 | `nvm` | Pinned tag | Installer fetched at a resolved release tag, not `main`. |
-| Ponytail agent rule | Pinned commit | Pinned by SHA in `dev.sh`, since it becomes standing instructions for every agent session. Bump deliberately after reading the diff. |
 
 Two other deliberate trade-offs:
 
 * **AppImages extract instead of mounting.** Fedora 44 Atomic dropped FUSE 2
-  (`libfuse.so.2`). Cursor's launcher passes `--appimage-extract-and-run`.
-  Grok Bot rewrites its desktop file on launch to exec
+  (`libfuse.so.2`). Grok Bot rewrites its desktop file on launch to exec
   `~/.local/share/grok-bot/appimage` with no flags, and replaces that path
   with a symlink to the AppImage, so the session sets
   `APPIMAGE_EXTRACT_AND_RUN=1` in `~/.config/environment.d/appimage.conf`.
-  It takes effect on the next login. Cursor's launcher, the fallback
-  `grok-bot.desktop`, and the `grok-bot` terminal wrapper also pass
-  `--no-sandbox` because the AppImage cannot use Chromium's SUID sandbox
-  on Kinoite. That gives up renderer isolation: content rendered through
-  those launch paths is less contained if a renderer bug is exploited.
+  It takes effect on the next login. The fallback `grok-bot.desktop` and the
+  `grok-bot` terminal wrapper also pass `--no-sandbox` because the AppImage
+  cannot use Chromium's SUID sandbox on Kinoite. That gives up renderer
+  isolation: content rendered through those launch paths is less contained if a
+  renderer bug is exploited.
   Grok Bot's own AppRun adds `--no-sandbox` only when user namespaces are
   unavailable, so the integrator's menu launcher keeps the sandbox when
   namespaces work.
@@ -179,7 +176,9 @@ Save a copy of your `~/.config/restic/password` passphrase in your password mana
 │   │   ├── dt14-dropbox-mirror.service # Oneshot rclone sync service
 │   │   ├── dt14-dropbox-mirror.timer   # 2-hourly Dropbox backup timer
 │   │   ├── dt14-media-backup.service   # Oneshot restic media backup service
-│   │   └── dt14-media-backup.timer     # Daily restic media backup timer
+│   │   ├── dt14-media-backup.timer     # Daily restic media backup timer
+│   │   ├── kio-trash-sync.path         # Watches Trash dir for external/Flatpak changes
+│   │   └── kio-trash-sync.service      # Syncs KDE trashrc empty status
 │   └── repos.txt                      # Repositories cloned during dev setup
 ├── scripts/
 │   ├── setup/                         # Modular setup subsystem scripts
