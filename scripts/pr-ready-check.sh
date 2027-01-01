@@ -219,8 +219,10 @@ fetch_required_contexts() {
 missing_required_contexts() {
     local required_json="$1"
     local checks_json="$2"
-    jq -n --argjson req "$required_json" --argjson checks "$checks_json" \
-        '($checks | map(.name)) as $reported | [$req[] | select(. as $r | ($reported | index($r)) == null)]'
+    printf '%s' "$required_json" > "$WORK_TMP/required.json"
+    printf '%s' "$checks_json" > "$WORK_TMP/checks.json"
+    jq -n --slurpfile req "$WORK_TMP/required.json" --slurpfile checks "$WORK_TMP/checks.json" \
+        '($checks[0] | map(.name)) as $reported | [$req[0][] | select(. as $r | ($reported | index($r)) == null)]'
 }
 
 # Ready rule: CANCELLED/TIMED_OUT/FAILURE count as fail. gh puts cancellations
@@ -270,9 +272,18 @@ wait_for_ci() {
             checks_json="[]"
         fi
 
-        check_count="$(echo "$checks_json" | jq 'length')"
-        pending_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "pending")] | length')"
-        failing_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
+        check_count="$(printf '%s' "$checks_json" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end')" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
+        pending_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "pending")] | length')" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
+        failing_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
 
         # Conclusive failure is reported even if the fetch landed just past the cap.
         if [[ "$failing_count" -gt 0 ]]; then
@@ -306,9 +317,18 @@ wait_for_ci() {
             active_runs_json="[]"
         fi
 
-        active_run_count="$(echo "$active_runs_json" | jq 'length')"
-        missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")"
-        missing_req_count="$(echo "$missing_req_json" | jq 'length')"
+        active_run_count="$(printf '%s' "$active_runs_json" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end')" || {
+            echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
+            return 1
+        }
+        missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")" || {
+            echo "FAIL: Could not compare required checks for $repo #$pr." >&2
+            return 1
+        }
+        missing_req_count="$(printf '%s' "$missing_req_json" | jq -er 'length')" || {
+            echo "FAIL: Invalid missing required checks JSON for $repo #$pr." >&2
+            return 1
+        }
 
         if [[ "$checks_ok" -eq 1 && "$runs_ok" -eq 1 && "$check_count" -gt 0 && "$pending_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
             # Conclusive completion, even if the fetch landed just past the cap.

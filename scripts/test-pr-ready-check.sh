@@ -282,4 +282,14 @@ printf '%s\n%s\n' \
     > "$MOCK_DIR/rules.json"
 assert_case "no-watch: paginated rulesets merge required contexts" 1 "PENDING REQUIRED: PR Results (not yet reported)"
 
+# 20. --watch: malformed JSON from gh pr checks fails loudly (exit 1)
+new_mock
+echo 'not-json' > "$MOCK_DIR/checks.json"
+assert_case "watch: malformed checks JSON fails loudly" 1 "Invalid CI checks JSON" --watch --timeout 10
+
+# 21. --watch: empty output from gh pr checks fails loudly (exit 1)
+new_mock
+: > "$MOCK_DIR/checks.json"
+assert_case "watch: empty checks JSON fails loudly" 1 "Invalid CI checks JSON" --watch --timeout 10
+
 exit "$fails"
