@@ -41,6 +41,10 @@ next_line() {
 
 if [[ "$1" == "pr" && "$2" == "checks" ]]; then
     val="$(next_line "$MOCK_DIR/checks_seq" "$MOCK_DIR/checks_count")"
+    if [[ "$val" == "ERROR" ]]; then
+        echo "simulated checks error" >&2
+        exit 1
+    fi
     printf '%s\n' "$val"
     exit 0
 fi
@@ -97,6 +101,7 @@ PASSING='[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]'
 FAILED='[{"name":"e2e","state":"FAILURE","bucket":"fail"}]'
 
 GQL_UNRESOLVED='{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","headRefName":"feat","headRefOid":"abc","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]},"reviewThreads":{"nodes":[{"id":"PRRT_123","isResolved":false,"comments":{"nodes":[{"path":"scripts/foo.sh","line":42,"author":{"login":"coderabbitai"}}]}}]}}}}}'
+GQL_MULTI_UNRESOLVED='{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","headRefName":"feat","headRefOid":"abc","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]},"reviewThreads":{"nodes":[{"id":"PRRT_1","isResolved":false,"comments":{"nodes":[{"path":"a.sh","line":10,"author":{"login":"coderabbitai"}}]}},{"id":"PRRT_2","isResolved":false,"comments":{"nodes":[{"path":"b.sh","line":null,"author":{"login":"kilo-code-bot"}}]}}]}}}}}'
 GQL_RESOLVED_ONLY='{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","headRefName":"feat","headRefOid":"abc","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},"reviewThreads":{"nodes":[{"id":"PRRT_999","isResolved":true,"comments":{"nodes":[{"path":"scripts/foo.sh","line":10,"author":{"login":"coderabbitai"}}]}}]}}}}}'
 GQL_NO_THREADS='{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","headRefName":"feat","headRefOid":"abc","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},"reviewThreads":{"nodes":[]}}}}}'
 
@@ -151,9 +156,9 @@ printf '%s\n%s\n' "ERROR" "$GQL_NO_THREADS" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
     && [[ "$(cat "$d/graphql_count")" -eq 3 ]] \
-    && grep -q 'could not check review threads' <<<"$LAST_OUT" \
+    && grep -q 'could not check review threads.*simulated graphql error' <<<"$LAST_OUT" \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
-    pass "retries transient GraphQL error in loop and succeeds when CI finishes"
+    pass "retries transient GraphQL error in loop with reason and succeeds when CI finishes"
 else
     fail "transient graphql error retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
@@ -165,10 +170,10 @@ printf '%s\n%s\n' '{"data":{}}' "$GQL_NO_THREADS" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
     && [[ "$(cat "$d/graphql_count")" -eq 3 ]] \
-    && grep -q 'could not check review threads' <<<"$LAST_OUT" \
+    && grep -q 'could not check review threads.*missing reviewThreads nodes' <<<"$LAST_OUT" \
     && ! grep -q 'jq:' <<<"$LAST_OUT" \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
-    pass "retries missing reviewThreads.nodes payload in loop without raw jq stderr"
+    pass "retries missing reviewThreads.nodes payload in loop with clean reason"
 else
     fail "missing reviewThreads.nodes retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
@@ -184,6 +189,33 @@ if [[ "$LAST_RC" -eq 1 ]] \
     pass "reports accurate wording when unresolved thread appears before CI checks"
 else
     fail "early exit before CI checks (rc=$LAST_RC): $LAST_OUT"
+fi
+
+# 4d. Early exit wording when fetch_checks failed transiently
+d="$TMP/c4d"; mkdir -p "$d"
+printf '%s\n' 'ERROR' > "$d/checks_seq"
+printf '%s\n' "$GQL_UNRESOLVED" > "$d/graphql_seq"
+run_case "$d" 1 --watch --timeout 30
+if [[ "$LAST_RC" -eq 1 ]] \
+    && grep -q 'while CI check status is unavailable' <<<"$LAST_OUT" \
+    && grep -q 'PRRT_123' <<<"$LAST_OUT"; then
+    pass "reports accurate wording when CI check fetch fails and thread is unresolved"
+else
+    fail "early exit on checks error (rc=$LAST_RC): $LAST_OUT"
+fi
+
+# 4e. Multiple unresolved threads including outdated (line: null)
+d="$TMP/c4e"; mkdir -p "$d"
+printf '%s\n' "$PENDING" > "$d/checks_seq"
+printf '%s\n' "$GQL_MULTI_UNRESOLVED" > "$d/graphql_seq"
+run_case "$d" 1 --watch --timeout 30
+if [[ "$LAST_RC" -eq 1 ]] \
+    && grep -q '2 unresolved review thread(s)' <<<"$LAST_OUT" \
+    && grep -q 'PRRT_1 by @coderabbitai on a.sh:10' <<<"$LAST_OUT" \
+    && grep -q 'PRRT_2 by @kilo-code-bot on b.sh:0' <<<"$LAST_OUT"; then
+    pass "prints multiple unresolved threads including outdated (line: null)"
+else
+    fail "multiple unresolved threads (rc=$LAST_RC): $LAST_OUT"
 fi
 
 # 5. Non---watch behavior unchanged (exits 1 listing thread + pending CI)
@@ -205,13 +237,13 @@ d="$TMP/c6"; mkdir -p "$d"
 printf '%s\n' "$PENDING" > "$d/checks_seq"
 printf '%s\n' "SLEEP:10" > "$d/graphql_seq"
 start_ts="$(date +%s)"
-out="$(MOCK_DIR="$d" PATH="$TMP/bin:$PATH" "$CHECK" 42 --repo owner/repo --watch --timeout 2 2>&1)" && rc=0 || rc=$?
+run_case "$d" 0 --watch --timeout 2
 end_ts="$(date +%s)"
 elapsed=$((end_ts - start_ts))
-if [[ "$rc" -eq 3 ]] && [[ "$elapsed" -le 5 ]] && grep -q 'STUCK:' <<<"$out"; then
+if [[ "$LAST_RC" -eq 3 ]] && [[ "$elapsed" -le 5 ]] && grep -q 'STUCK:' <<<"$LAST_OUT"; then
     pass "hanging GraphQL call bounded by --timeout and exits 3"
 else
-    fail "hanging GraphQL call (rc=$rc elapsed=${elapsed}s): $out"
+    fail "hanging GraphQL call (rc=$LAST_RC elapsed=${elapsed}s): $LAST_OUT"
 fi
 
 # 7. --watch exits 3 (stuck) when CI stays pending with 0 unresolved threads
