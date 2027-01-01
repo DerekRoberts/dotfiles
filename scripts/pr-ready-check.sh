@@ -273,7 +273,7 @@ wait_for_ci() {
         remaining=$((timeout - elapsed))
 
         if [[ "$runs_status" -ne 0 ]]; then
-            if [[ "$remaining" -le 0 || "$runs_status" -eq 124 ]]; then
+            if [[ "$runs_status" -eq 124 ]]; then
                 echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
                 return 3
             fi
@@ -284,6 +284,10 @@ wait_for_ci() {
             if is_permanent_api_error "$WORK_TMP/runs.err"; then
                 echo "FAIL: Permanent API error querying workflow runs on $repo #$pr." >&2
                 return 1
+            fi
+            if [[ "$remaining" -le 0 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
             fi
             runs_ok=0
             active_runs_json="[]"
@@ -307,13 +311,17 @@ wait_for_ci() {
         remaining=$((timeout - elapsed))
 
         if [[ "$checks_status" -ne 0 ]]; then
-            if [[ "$remaining" -le 0 || "$checks_status" -eq 124 ]]; then
+            if [[ "$checks_status" -eq 124 ]]; then
                 echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
                 return 3
             fi
             if is_permanent_api_error "$WORK_TMP/checks.err"; then
                 echo "FAIL: Permanent API error querying CI checks on $repo #$pr." >&2
                 return 1
+            fi
+            if [[ "$remaining" -le 0 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
             fi
             checks_ok=0
             checks_json="[]"
