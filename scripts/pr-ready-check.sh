@@ -262,7 +262,7 @@ wait_for_ci() {
     local base_ref="$3"
     local required_json="$4"
     local current_time elapsed remaining sleep_for
-    local meta_json new_head_oid new_base_ref meta_status req_status
+    local meta_json new_head_oid new_base_ref new_required_json meta_status req_status
     local checks_json active_runs_json missing_req_json
     local pending_count failing_count check_count active_run_count missing_req_count
     local checks_status runs_status checks_ok runs_ok
