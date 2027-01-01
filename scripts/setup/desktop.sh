@@ -174,12 +174,10 @@ configure_notifications() {
     # Edit a copy and swap it in, so a crash mid-write can't truncate the live file.
     local TMP_NOTIFY; TMP_NOTIFY="$(mktemp -p "$NOTIFY_DIR" .plasmanotifyrc.tmp.XXXXXX)"
     [[ -f "$NOTIFY_CONFIG" ]] && cp -f "$NOTIFY_CONFIG" "$TMP_NOTIFY"
-    local app key
-    for app in antigravity; do
-        kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key Seen true
-        for key in ShowPopups ShowInHistory ShowBadges; do
-            kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key "$key" false
-        done
+    local app="antigravity" key
+    kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key Seen true
+    for key in ShowPopups ShowInHistory ShowBadges; do
+        kwriteconfig6 --file "$TMP_NOTIFY" --group Applications --group "$app" --key "$key" false
     done
     chmod 600 "$TMP_NOTIFY"
     mv -f "$TMP_NOTIFY" "$NOTIFY_CONFIG"

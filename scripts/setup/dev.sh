@@ -489,6 +489,16 @@ install_podman_pkg() {
     else
         success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
     fi
+
+    # Earlier versions of this script put the remote-only CLI in ~/.local/bin,
+    # where it shadows /opt/podman/bin/podman and drifts from the VM helpers.
+    # Remove it only once /opt/podman exists, and only when our own stamp
+    # proves we put it there, so a failed install never leaves no podman.
+    local legacy_stamp="$HOME/.local/share/dotfiles/podman.tag"
+    if podman_pkg_installed && [[ -f "$legacy_stamp" ]]; then
+        rm -f "$BIN_DIR/podman" "$legacy_stamp"
+        info "Removed legacy ~/.local/bin/podman (replaced by /opt/podman)"
+    fi
     return "$rc"
 }
 
