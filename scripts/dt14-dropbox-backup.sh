@@ -11,6 +11,7 @@ INSYNC_DIR="${INSYNC_DIR:-$HOME/Documents}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-dropbox}"
 RCLONE_DEST="${RCLONE_DEST:-${RCLONE_REMOTE}:dt14-documents}"
 LOG_DIR="${LOG_DIR:-$HOME/.local/share/dt14-backup}"
+BACKUP_NOTIFY_TITLE="${BACKUP_NOTIFY_TITLE:-dt14 Dropbox backup}"
 LOG_FILE="$LOG_DIR/dropbox.log"
 
 mkdir -p "$LOG_DIR"
@@ -20,7 +21,7 @@ log() {
 }
 
 notify() {
-    notify-send "dt14 Dropbox backup" "$1" 2>/dev/null || true
+    notify-send "$BACKUP_NOTIFY_TITLE" "$1" 2>/dev/null || true
 }
 
 fail() {

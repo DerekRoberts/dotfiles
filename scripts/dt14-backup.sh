@@ -14,7 +14,9 @@ INSYNC_DIR="${INSYNC_DIR:-$HOME/Documents}"
 RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$HOME/.config/restic/password}"
 LOG_DIR="${LOG_DIR:-$HOME/.local/share/dt14-backup}"
 LOG_FILE="$LOG_DIR/backup.log"
-MARKER_FILE=".dt14-backup-target"
+BACKUP_LABEL_PREFIX="${BACKUP_LABEL_PREFIX:-DT14-BACKUP}"
+MARKER_FILE="${BACKUP_MARKER_FILE:-.dt14-backup-target}"
+BACKUP_NOTIFY_TITLE="${BACKUP_NOTIFY_TITLE:-dt14 media backup}"
 READ_DATA_SUBSET="${READ_DATA_SUBSET:-5%}"
 KEEP_WEEKLY="${KEEP_WEEKLY:-8}"
 
@@ -25,7 +27,7 @@ log() {
 }
 
 notify() {
-    notify-send "dt14 media backup" "$1" 2>/dev/null || true
+    notify-send "$BACKUP_NOTIFY_TITLE" "$1" 2>/dev/null || true
 }
 
 fail() {
@@ -40,8 +42,8 @@ backup_device() {
     [[ -b "$dev" ]] || { log "ERROR: $dev is not a block device"; return 1; }
 
     label="$(lsblk -no LABEL "$dev" 2>/dev/null || true)"
-    if [[ ! "$label" =~ ^DT14-BACKUP($|-) ]]; then
-        log "ERROR: $dev label '$label' does not match DT14-BACKUP*"
+    if [[ ! "$label" =~ ^"${BACKUP_LABEL_PREFIX}"($|-) ]]; then
+        log "ERROR: $dev label '$label' does not match ${BACKUP_LABEL_PREFIX}*"
         return 1
     fi
 
@@ -105,9 +107,9 @@ case "${1:-}" in
     --all-media)
         log "all-media run"
         lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null)" || fail "lsblk failed while scanning backup media"
-        mapfile -t devices < <(awk '$2 ~ /^DT14-BACKUP($|-)/ {print $1}' <<< "$lsblk_out")
+        mapfile -t devices < <(awk -v pfx="$BACKUP_LABEL_PREFIX" 'index($2, pfx) == 1 && (length($2) == length(pfx) || substr($2, length(pfx)+1, 1) == "-") {print $1}' <<< "$lsblk_out")
         if [[ "${#devices[@]}" -eq 0 ]]; then
-            log "no DT14-BACKUP* media found, nothing to do"
+            log "no ${BACKUP_LABEL_PREFIX}* media found, nothing to do"
             exit 0
         fi
         failed=0

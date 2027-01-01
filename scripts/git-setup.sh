@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-GITIGNORE_URL="https://raw.githubusercontent.com/bcgov/quickstart-openshift/main/.gitignore"
-GLOBAL_GITIGNORE="$HOME/.gitignore_global"
+GITIGNORE_URL="${GITIGNORE_URL:-https://raw.githubusercontent.com/bcgov/quickstart-openshift/main/.gitignore}"
+GLOBAL_GITIGNORE="${GLOBAL_GITIGNORE:-$HOME/.gitignore_global}"
 TEMP_GITIGNORE_FILE=""
 
 cleanup() {
