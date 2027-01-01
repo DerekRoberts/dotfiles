@@ -90,8 +90,9 @@ run_with_budget() {
 }
 
 gh_api_get_optional() {
-    # Run gh api GET (optionally paginated); treat HTTP 404 as "not configured"
-    # (exit 0, empty stdout). Propagate timeouts (124) and other errors loudly.
+    # Run gh api GET (optionally paginated); treat HTTP 404 and the GitHub Free
+    # plan-gate HTTP 403 as "not configured" (exit 0, empty stdout). Propagate
+    # timeouts (124) and all other errors loudly.
     local budget="$1"
     local paginate="$2"
     local endpoint="$3"
@@ -687,6 +688,9 @@ if [[ "$watch" -eq 1 ]]; then
     if [[ "$req_status" -eq 124 ]]; then
         echo "STUCK: Timed out querying required checks for $repo #$pr after ${timeout}s." >&2
         exit 3
+    elif [[ "$req_status" -eq 65 ]]; then
+        echo "FAIL: Invalid required status checks JSON for $repo #$pr ($base_ref)." >&2
+        exit 1
     elif [[ "$req_status" -ne 0 ]]; then
         echo "FAIL: Could not query required status checks for $repo #$pr ($base_ref)" >&2
         exit 1
