@@ -168,18 +168,25 @@ fetch_active_runs() {
     fi
     if [[ -z "$out" ]]; then
         echo "[]"
-    else
-        printf '%s\n' "$out" | jq -s '.'
+    elif ! printf '%s\n' "$out" | jq -s '.' 2>"$err_file"; then
+        cat "$err_file" >&2
+        return 65
     fi
 }
 
 is_permanent_api_error() {
     local err_file="$1"
-    grep -qE 'HTTP (401|404)|"status":"(401|404)"' "$err_file"
+    if grep -qE 'HTTP (401|404)|"status":"(401|404)"' "$err_file"; then
+        return 0
+    fi
+    if grep -qE 'HTTP 403|"status":"403"' "$err_file" && ! grep -qiE 'rate limit|retry-after' "$err_file"; then
+        return 0
+    fi
+    return 1
 }
 
 json_array_len() {
-    printf '%s' "$1" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end'
+    printf '%s' "$1" | jq -ser 'if length == 1 and (.[0] | type == "array") and (.[0] | all(type == "object")) then .[0] | length else error("expected JSON array of objects") end'
 }
 
 fetch_required_contexts() {
@@ -256,6 +263,42 @@ wait_for_ci() {
             return 3
         fi
 
+        # Query active workflow runs BEFORE checks to avoid a TOCTOU race where a
+        # finishing workflow disappears after checks were already read.
+        runs_status=0
+        runs_ok=1
+        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining" "$WORK_TMP/runs.err")" || runs_status=$?
+        current_time="$(date +%s)"
+        elapsed=$((current_time - start_time))
+        remaining=$((timeout - elapsed))
+
+        if [[ "$runs_status" -ne 0 ]]; then
+            if [[ "$remaining" -le 0 || "$runs_status" -eq 124 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+            if [[ "$runs_status" -eq 65 ]]; then
+                echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
+                return 1
+            fi
+            if is_permanent_api_error "$WORK_TMP/runs.err"; then
+                echo "FAIL: Permanent API error querying workflow runs on $repo #$pr." >&2
+                return 1
+            fi
+            runs_ok=0
+            active_runs_json="[]"
+        fi
+
+        active_run_count="$(json_array_len "$active_runs_json")" || {
+            echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
+            return 1
+        }
+
+        if [[ "$remaining" -le 0 ]]; then
+            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            return 3
+        fi
+
         checks_status=0
         checks_ok=1
         checks_json="$(fetch_checks "$remaining" "$WORK_TMP/checks.err")" || checks_status=$?
@@ -296,35 +339,6 @@ wait_for_ci() {
             return 1
         fi
 
-        if [[ "$remaining" -le 0 ]]; then
-            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
-            return 3
-        fi
-
-        runs_status=0
-        runs_ok=1
-        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining" "$WORK_TMP/runs.err")" || runs_status=$?
-        current_time="$(date +%s)"
-        elapsed=$((current_time - start_time))
-        remaining=$((timeout - elapsed))
-
-        if [[ "$runs_status" -ne 0 ]]; then
-            if [[ "$remaining" -le 0 || "$runs_status" -eq 124 ]]; then
-                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
-                return 3
-            fi
-            if is_permanent_api_error "$WORK_TMP/runs.err"; then
-                echo "FAIL: Permanent API error querying workflow runs on $repo #$pr." >&2
-                return 1
-            fi
-            runs_ok=0
-            active_runs_json="[]"
-        fi
-
-        active_run_count="$(json_array_len "$active_runs_json")" || {
-            echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
-            return 1
-        }
         missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")" || {
             echo "FAIL: Could not compare required checks for $repo #$pr." >&2
             return 1
@@ -462,6 +476,20 @@ query($owner: String!, $name: String!, $pr: Int!) {
     local checks_ok=1 runs_ok=1 req_ok=1
     local pending_count=0 failing_count=0 active_run_count=0 missing_req_count=0 total_pending=0
 
+    # Query active workflow runs BEFORE checks to avoid a TOCTOU race where a
+    # finishing workflow disappears after checks were already read.
+    if ! active_runs_json="$(fetch_active_runs "$head_oid")"; then
+        echo "  ✗ Workflow runs: failed to query active workflow runs for $head_oid"
+        runs_ok=0
+        active_runs_json="[]"
+        failed=1
+    elif ! active_run_count="$(json_array_len "$active_runs_json" 2>/dev/null)"; then
+        echo "  ✗ Workflow runs: invalid JSON returned for active workflow runs"
+        runs_ok=0
+        active_runs_json="[]"
+        failed=1
+    fi
+
     if ! checks_json="$(fetch_checks)"; then
         echo "  ✗ CI Checks: failed to query check runs"
         checks_ok=0
@@ -475,18 +503,6 @@ query($owner: String!, $name: String!, $pr: Int!) {
     else
         pending_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "pending")] | length')"
         failing_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
-    fi
-
-    if ! active_runs_json="$(fetch_active_runs "$head_oid")"; then
-        echo "  ✗ Workflow runs: failed to query active workflow runs for $head_oid"
-        runs_ok=0
-        active_runs_json="[]"
-        failed=1
-    elif ! active_run_count="$(json_array_len "$active_runs_json" 2>/dev/null)"; then
-        echo "  ✗ Workflow runs: invalid JSON returned for active workflow runs"
-        runs_ok=0
-        active_runs_json="[]"
-        failed=1
     fi
 
     if ! required_json="$(fetch_required_contexts "$base_ref")"; then

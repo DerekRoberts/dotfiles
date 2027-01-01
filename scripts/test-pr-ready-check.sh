@@ -15,6 +15,7 @@ cat > "$TMP/bin/gh" <<'EOF'
 set -euo pipefail
 
 count_file="$MOCK_DIR/checks_call_count"
+runs_count_file="$MOCK_DIR/runs_call_count"
 case "$1 ${2:-}" in
     "api graphql")
         cat "$MOCK_DIR/graphql.json"
@@ -40,7 +41,9 @@ case "$1 ${2:-}" in
         endpoint="$3"
         if [[ "$endpoint" == *"/actions/runs?"* ]]; then
             n=0
-            [[ -f "$count_file" ]] && n="$(cat "$count_file")"
+            [[ -f "$runs_count_file" ]] && n="$(cat "$runs_count_file")"
+            n=$((n + 1))
+            printf '%s' "$n" > "$runs_count_file"
             if [[ -f "$MOCK_DIR/runs_${n}.err" ]]; then
                 cat "$MOCK_DIR/runs_${n}.err" >&2
                 exit 1
@@ -301,5 +304,16 @@ assert_case "no-watch: malformed checks JSON fails cleanly" 1 "invalid JSON retu
 new_mock
 : > "$MOCK_DIR/checks.json"
 assert_case "no-watch: empty checks JSON fails cleanly" 1 "invalid JSON returned for check runs"
+
+# 24. no-watch: non-object array element in checks JSON fails cleanly
+new_mock
+echo '[1]' > "$MOCK_DIR/checks.json"
+assert_case "no-watch: non-object element in checks JSON fails cleanly" 1 "invalid JSON returned for check runs"
+
+# 25. --watch: non-rate-limit HTTP 403 on actions/runs fails fast (exit 1)
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Resource not accessible by integration (HTTP 403)' > "$MOCK_DIR/runs.err"
+assert_case "watch: permanent 403 on actions/runs fails fast" 1 "Permanent API error querying workflow runs" --watch --timeout 10
 
 exit "$fails"
