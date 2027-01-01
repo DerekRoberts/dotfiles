@@ -16,10 +16,9 @@ fail() { echo "FAIL $1"; fails=1; }
 
 mkdir -p "$TMP/bin"
 
-# Fake gh controlled by files in $MOCK_DIR and env vars:
+# Fake gh controlled by files in $MOCK_DIR:
 #   checks_seq: newline-delimited JSON payloads (last repeats)
 #   graphql_seq: newline-delimited JSON payloads, "ERROR", or "SLEEP:<sec>" (last repeats)
-#   MOCK_BEHIND: integer for compare behind_by (default 0)
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -61,7 +60,7 @@ if [[ "$1" == "api" && "$2" == "graphql" ]]; then
 fi
 
 if [[ "$1" == "api" && "$2" == repos/*/compare/* ]]; then
-    echo "${MOCK_BEHIND:-0}"
+    echo 0
     exit 0
 fi
 
@@ -145,31 +144,33 @@ else
     fail "CI failure before thread check (rc=$LAST_RC): $LAST_OUT"
 fi
 
-# 4. Transient GraphQL error retries and succeeds once CI finishes
+# 4. Transient GraphQL error retries inside wait_for_ci and succeeds once CI finishes
 d="$TMP/c4"; mkdir -p "$d"
-printf '%s\n%s\n' "$PENDING" "$PASSING" > "$d/checks_seq"
+printf '%s\n%s\n%s\n' "$PENDING" "$PENDING" "$PASSING" > "$d/checks_seq"
 printf '%s\n%s\n' "ERROR" "$GQL_NO_THREADS" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
+    && [[ "$(cat "$d/graphql_count")" -eq 3 ]] \
     && grep -q 'could not check review threads' <<<"$LAST_OUT" \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
-    pass "retries transient GraphQL error and succeeds when CI finishes"
+    pass "retries transient GraphQL error in loop and succeeds when CI finishes"
 else
-    fail "transient graphql error retry (rc=$LAST_RC): $LAST_OUT"
+    fail "transient graphql error retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
 
-# 4b. Malformed / missing reviewThreads.nodes payload retries cleanly
+# 4b. Malformed / missing reviewThreads.nodes payload retries cleanly in loop
 d="$TMP/c4b"; mkdir -p "$d"
-printf '%s\n%s\n' "$PENDING" "$PASSING" > "$d/checks_seq"
+printf '%s\n%s\n%s\n' "$PENDING" "$PENDING" "$PASSING" > "$d/checks_seq"
 printf '%s\n%s\n' '{"data":{}}' "$GQL_NO_THREADS" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
+    && [[ "$(cat "$d/graphql_count")" -eq 3 ]] \
     && grep -q 'could not check review threads' <<<"$LAST_OUT" \
     && ! grep -q 'jq:' <<<"$LAST_OUT" \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
-    pass "retries missing reviewThreads.nodes payload cleanly without raw jq stderr"
+    pass "retries missing reviewThreads.nodes payload in loop without raw jq stderr"
 else
-    fail "missing reviewThreads.nodes retry (rc=$LAST_RC): $LAST_OUT"
+    fail "missing reviewThreads.nodes retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
 
 # 4c. Early exit wording when no CI checks have appeared yet
