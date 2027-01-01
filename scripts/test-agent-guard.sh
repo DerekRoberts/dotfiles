@@ -371,21 +371,9 @@ expect allow mcp list_issues '{"state":"open"}'
 expect allow mcp create_or_update_file '{"repo":"action-crunchy"}'
 expect allow mcp transfer_issue '{"repo":"action-crunchy"}'
 
-# Cursor adapter
-install -m 755 "$DIR/agent-guard.sh" "$TMP/agent-guard"
-cursor() {
-    jq -cn --arg c "$1" '{hook_event_name: "beforeShellExecution", command: $c, cwd: "/tmp"}' \
-        | PATH="$TMP:$PATH" sh "$DIR/cursor-hook.sh" | jq -r .permission
-}
-if [[ "$(cursor 'gh pr view 1')" == allow && "$(cursor 'gh pr merge 1')" == deny ]]; then
-    echo "ok   cursor adapter"
-else
-    echo "FAIL cursor adapter"; fails=1
-fi
-
 # Claude Code adapter
-install -m 755 "$DIR/agent-guard.sh" "$TMP/home/.local/bin/agent-guard" 2>/dev/null \
-    || { mkdir -p "$TMP/home/.local/bin" && install -m 755 "$DIR/agent-guard.sh" "$TMP/home/.local/bin/agent-guard"; }
+mkdir -p "$TMP/home/.local/bin"
+install -m 755 "$DIR/agent-guard.sh" "$TMP/home/.local/bin/agent-guard"
 install -m 755 "$SCRIPTS_DIR/pr-ready-check.sh" "$TMP/home/.local/bin/pr-ready-check"
 claude() {
     # $1 = want (allow|deny), $2 = label, $3 = hook JSON

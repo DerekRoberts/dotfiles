@@ -146,17 +146,6 @@ install_update_helpers() {
         install_copy "$DOTFILES_DIR/scripts/dt14-backup.sh" "$HOME/.local/bin/dt14-backup"
         success "Installed dt14-backup → $HOME/.local/bin/dt14-backup"
     fi
-
-    if [[ -L "$HOME/.copilot.md" ]]; then
-        rm -f "$HOME/.copilot.md"
-        info "Removed legacy ~/.copilot.md"
-    fi
-}
-
-# ── AI Assistant Wiring (Antigravity, Cursor, Ponytail & MCP) ─────────────────
-
-install_ai() {
-    bash "$DOTFILES_DIR/scripts/setup/ai.sh"
 }
 
 # ── Native Standalone Tools & Toolchains ─────────────────────────────────────
@@ -470,11 +459,6 @@ install_cli_tools() {
     tool_job helm           install_helm
     wait_steps || failed=1
 
-    # Clean up legacy podman-compose python wrapper script
-    if [[ -x "$BIN_DIR/docker-compose" && -f "$BIN_DIR/podman-compose" ]]; then
-        rm -f "$BIN_DIR/podman-compose"
-    fi
-
     # Sequential, not tool_job: the pkg may prompt for sudo, and the uv steps
     # need the uv binary the jobs above just installed.
     if is_macos; then
@@ -504,16 +488,6 @@ install_podman_pkg() {
         _podman_pkg_install_or_upgrade || rc=$?
     else
         success "podman already installed ($("$PODMAN_PKG_BIN" --version 2>/dev/null | awk '{print $NF}'))"
-    fi
-
-    # Earlier versions of this script put the remote-only CLI in ~/.local/bin,
-    # where it shadows /opt/podman/bin/podman and drifts from the VM helpers.
-    # Remove it only once /opt/podman exists, and only when our own stamp
-    # proves we put it there, so a failed install never leaves no podman.
-    local legacy_stamp="$HOME/.local/share/dotfiles/podman.tag"
-    if podman_pkg_installed && [[ -f "$legacy_stamp" ]]; then
-        rm -f "$BIN_DIR/podman" "$legacy_stamp"
-        info "Removed legacy ~/.local/bin/podman (replaced by /opt/podman)"
     fi
     return "$rc"
 }
@@ -882,78 +856,6 @@ DESKTOP
     fi
 }
 
-install_cursor() {
-    section "Cursor (AppImage)"
-    local BIN_DIR="$HOME/.local/bin"
-    local CURSOR_BIN="$BIN_DIR/cursor.AppImage"
-    local APPS_DIR="$HOME/.local/share/applications"
-
-    local STAMP_FILE="$HOME/.local/share/dotfiles/cursor.url"
-    local update="${UPDATE:-0}"
-
-    if [[ -x "$CURSOR_BIN" && -f "$STAMP_FILE" && "$update" -eq 0 ]]; then
-        success "Cursor already installed"
-    else
-        info "Fetching latest Cursor AppImage URL..."
-        local CURSOR_URL
-        if ! CURSOR_URL="$(cursor_latest_url)"; then
-            warn "Cursor download URL missing or outside $CURSOR_URL_PREFIX — skipping"
-            warn "Manual download: https://www.cursor.com/downloads"
-            return 1
-        fi
-
-        if [[ -x "$CURSOR_BIN" && -f "$STAMP_FILE" && "$(<"$STAMP_FILE")" == "$CURSOR_URL" ]]; then
-            success "Cursor is up to date"
-        else
-            info "Downloading Cursor: $CURSOR_URL"
-            mkdir -p "$BIN_DIR"
-            local tmp_bin
-            tmp_bin="$(mktemp "${CURSOR_BIN}.XXXXXX")"
-            if ! curl -fsSL "$CURSOR_URL" -o "$tmp_bin" \
-                || ! chmod +x "$tmp_bin" \
-                || ! mv -f "$tmp_bin" "$CURSOR_BIN"; then
-                rm -f "$tmp_bin"
-                warn "Failed to download or stage Cursor AppImage"
-                return 1
-            fi
-
-            if command -v restorecon &>/dev/null; then
-                restorecon "$CURSOR_BIN" 2>/dev/null || true
-            fi
-
-            mkdir -p "$(dirname "$STAMP_FILE")"
-            echo "$CURSOR_URL" > "$STAMP_FILE"
-            success "Cursor AppImage installed to $CURSOR_BIN"
-        fi
-    fi
-
-    # Always ensure desktop launcher and CLI wrapper are configured idempotently
-    mkdir -p "$APPS_DIR" "$BIN_DIR"
-    # --appimage-extract-and-run: Kinoite/Fedora 44 omits libfuse.so.2 (FUSE 2).
-    # --no-sandbox: AppImage cannot use Chromium's SUID sandbox on Kinoite.
-    cat > "$APPS_DIR/cursor.desktop" << DESKTOP
-[Desktop Entry]
-Name=Cursor
-Comment=AI-first code editor
-Exec=$CURSOR_BIN --appimage-extract-and-run --no-sandbox %F
-Icon=cursor
-Terminal=false
-Type=Application
-Categories=Development;IDE;TextEditor;
-MimeType=text/plain;inode/directory;
-StartupNotify=true
-StartupWMClass=Cursor
-DESKTOP
-
-    cat > "$BIN_DIR/cursor" << 'WRAPPER'
-#!/usr/bin/env bash
-exec "$HOME/.local/bin/cursor.AppImage" --appimage-extract-and-run --no-sandbox "$@"
-WRAPPER
-    chmod +x "$BIN_DIR/cursor"
-
-    success "Cursor desktop launcher and CLI wrapper configured"
-}
-
 install_grok_bot() {
     section "Grok Bot (AppImage)"
     local BIN_DIR="$HOME/.local/bin"
@@ -1007,14 +909,13 @@ Usage:
   scripts/setup/dev.sh [OPTIONS]
 
 Options:
-  --ai         Deploy AI assistant environment only (~/.gemini, ~/.agents/skills, Cursor, Ponytail, GitHub MCP)
   --tools, -t  Install/update standalone CLI tools only (jq, gh, gitleaks,
                docker-compose, shellcheck, actionlint, uv, and more). Skips nvm,
                the podman socket and macOS podman machine setup.
   --help, -h   Show this help
 
 Environment:
-  UPDATE=1     Re-check upstream for newer CLI tool tags, Cursor, and Grok Bot even if binaries exist
+  UPDATE=1     Re-check upstream for newer CLI tool tags and Grok Bot even if binaries exist
 EOF
 }
 
@@ -1023,10 +924,6 @@ main() {
         --help|-h)
             usage
             exit 0
-            ;;
-        --ai)
-            install_ai
-            exit $?
             ;;
         --tools|-t)
             section "Standalone CLI Tools"
@@ -1064,13 +961,12 @@ main() {
     fi
     if is_linux; then
         install_antigravity
-        install_cursor
         install_grok_bot
     else
-        info "Skipping Linux desktop app installers (Antigravity, Cursor, Grok Bot) on macOS"
+        info "Skipping Linux desktop app installers (Antigravity, Grok Bot) on macOS"
     fi
     install_repos
-    install_ai
+    bash "$DOTFILES_DIR/scripts/setup/ai.sh"
     rebuild_ksycoca
     success "Developer stack configuration complete"
 }
