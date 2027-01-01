@@ -184,7 +184,7 @@ fetch_required_contexts() {
     local encoded_base rules_json="[]" prot_json="[]" status=0
     local rules_raw prot_raw start_ts rem_budget=""
 
-    encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')"
+    encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')" || return $?
     start_ts="$(date +%s)"
     rem_budget="$budget"
 
@@ -194,7 +194,7 @@ fetch_required_contexts() {
         return "$status"
     fi
     if [[ -n "$rules_raw" ]]; then
-        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')"
+        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')" || return $?
     fi
 
     if [[ -n "$budget" ]]; then
@@ -210,7 +210,7 @@ fetch_required_contexts() {
         return "$status"
     fi
     if [[ -n "$prot_raw" ]]; then
-        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')"
+        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')" || return $?
     fi
 
     jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique'

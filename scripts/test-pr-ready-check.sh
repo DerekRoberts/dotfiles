@@ -70,15 +70,6 @@ case "$1 ${2:-}" in
         endpoint="$2"
         if [[ "$endpoint" == *"/compare/"* ]]; then
             echo 0
-        elif [[ "$endpoint" == *"/rules/branches/"* ]]; then
-            if [[ -f "$MOCK_DIR/rules.err" ]]; then
-                cat "$MOCK_DIR/rules.err" >&2
-                exit 1
-            elif [[ -f "$MOCK_DIR/rules.json" ]]; then
-                cat "$MOCK_DIR/rules.json"
-            else
-                echo "[]"
-            fi
         elif [[ "$endpoint" == *"/protection/required_status_checks" ]]; then
             if [[ -f "$MOCK_DIR/protection.err" ]]; then
                 cat "$MOCK_DIR/protection.err" >&2
