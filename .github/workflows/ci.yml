@@ -58,6 +58,9 @@ jobs:
       - name: Test agent-guard
         run: bash scripts/test-agent-guard.sh
 
+      - name: Test pr-ready-check
+        run: bash scripts/test-pr-ready-check.sh
+
       - name: Test commit-msg hook
         run: bash scripts/test-commit-msg.sh
 
