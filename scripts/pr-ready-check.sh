@@ -96,12 +96,13 @@ list_failures() {
 # (including outdated threads).
 filter_unresolved_threads() {
     echo "$1" | jq -e '
-        (.data.repository.pullRequest.reviewThreads.nodes) as $nodes
-        | if ($nodes | type) == "array" then
-            [$nodes[] | select(.isResolved == false)]
-          else
+        if (.errors | type) == "array" and (.errors | length) > 0 then
+            error(.errors[0].message // "graphql error")
+        elif (.data.repository.pullRequest.reviewThreads.nodes | type) == "array" then
+            [.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)]
+        else
             error("missing reviewThreads nodes")
-          end
+        end
     '
 }
 
@@ -137,6 +138,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
   }
 }'
     local out=""
+    : > "$err_file"
     if command -v timeout >/dev/null 2>&1; then
         if [[ "$budget" -lt 1 ]]; then
             return 124
@@ -145,7 +147,22 @@ query($owner: String!, $name: String!, $pr: Int!) {
     else
         out="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>"$err_file")" || return $?
     fi
-    filter_unresolved_threads "$out" 2>"$err_file"
+    if [[ -z "$out" ]]; then
+        if [[ ! -s "$err_file" ]]; then
+            echo "empty graphql response" > "$err_file"
+        fi
+        return 1
+    fi
+    filter_unresolved_threads "$out" 2>>"$err_file"
+}
+
+print_stuck() {
+    local last_err="${1:-}"
+    if [[ -n "$last_err" ]]; then
+        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s (last review thread error: $last_err). Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+    else
+        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+    fi
 }
 
 # Wait for this PR's checks until they all finish, any one fails (including
@@ -156,6 +173,8 @@ wait_for_ci() {
     local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
     local threads_json threads_status unresolved_count threads_err_file threads_err last_threads_err=""
     local reason_note
+    threads_err_file="$(mktemp)"
+    trap 'rm -f "${threads_err_file:-}"' EXIT
     start_time="$(date +%s)"
 
     while true; do
@@ -163,7 +182,7 @@ wait_for_ci() {
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
         if [[ "$remaining" -le 0 ]]; then
-            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            print_stuck "$last_threads_err"
             return 3
         fi
 
@@ -175,7 +194,7 @@ wait_for_ci() {
 
         if [[ "$fetch_status" -ne 0 ]]; then
             if [[ "$remaining" -le 0 || "$fetch_status" -eq 124 ]]; then
-                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                print_stuck "$last_threads_err"
                 return 3
             fi
             checks_json="[]"
@@ -199,16 +218,14 @@ wait_for_ci() {
         fi
 
         if [[ "$remaining" -le 0 ]]; then
-            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            print_stuck "$last_threads_err"
             return 3
         fi
 
         # Fail fast on unresolved review threads while CI is still pending.
         threads_status=0
-        threads_err_file="$(mktemp)"
         threads_json="$(fetch_unresolved_threads "$remaining" "$threads_err_file")" || threads_status=$?
-        threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;p;q;}' "$threads_err_file" 2>/dev/null || true)"
-        rm -f "$threads_err_file"
+        threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;s/^jq: parse error: //;p;q;}' "$threads_err_file" 2>/dev/null || true)"
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
@@ -218,11 +235,7 @@ wait_for_ci() {
                 if [[ -n "$threads_err" ]]; then
                     last_threads_err="$threads_err"
                 fi
-                if [[ -n "$last_threads_err" ]]; then
-                    echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s (last review thread error: $last_threads_err). Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
-                else
-                    echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
-                fi
+                print_stuck "$last_threads_err"
                 return 3
             fi
             if [[ -z "$threads_err" ]]; then
@@ -249,7 +262,7 @@ wait_for_ci() {
         fi
 
         if [[ "$remaining" -le 0 ]]; then
-            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            print_stuck "$last_threads_err"
             return 3
         fi
 
