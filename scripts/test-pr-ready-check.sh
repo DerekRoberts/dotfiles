@@ -16,9 +16,18 @@ set -euo pipefail
 
 count_file="$MOCK_DIR/checks_call_count"
 runs_count_file="$MOCK_DIR/runs_call_count"
+gql_count_file="$MOCK_DIR/gql_call_count"
 case "$1 ${2:-}" in
     "api graphql")
-        cat "$MOCK_DIR/graphql.json"
+        gn=0
+        [[ -f "$gql_count_file" ]] && gn="$(cat "$gql_count_file")"
+        gn=$((gn + 1))
+        printf '%s' "$gn" > "$gql_count_file"
+        if [[ -f "$MOCK_DIR/graphql_${gn}.json" ]]; then
+            cat "$MOCK_DIR/graphql_${gn}.json"
+        else
+            cat "$MOCK_DIR/graphql.json"
+        fi
         ;;
     "pr checks")
         n=0
@@ -315,5 +324,16 @@ new_mock
 echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
 echo 'gh: Resource not accessible by integration (HTTP 403)' > "$MOCK_DIR/runs.err"
 assert_case "watch: permanent 403 on actions/runs fails fast" 1 "Permanent API error querying workflow runs" --watch --timeout 10
+
+# 26. --watch: head commit changes mid-poll; switches from old queued run to new head
+new_mock
+cp "$MOCK_DIR/graphql.json" "$MOCK_DIR/graphql_1.json"
+sed 's/8efceed000000000000000000000000000000000/1111111000000000000000000000000000000000/' "$MOCK_DIR/graphql.json" > "$MOCK_DIR/graphql_2.json"
+cp "$MOCK_DIR/graphql_2.json" "$MOCK_DIR/graphql_3.json"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo '{"name":"PR","status":"queued"}' > "$MOCK_DIR/runs_1.jsonl"
+: > "$MOCK_DIR/runs_2.jsonl"
+: > "$MOCK_DIR/runs_3.jsonl"
+assert_case "watch: refreshes headRefOid on subsequent polls" 0 "Detected new head commit" --watch --timeout 10
 
 exit "$fails"
