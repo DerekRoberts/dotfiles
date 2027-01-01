@@ -85,15 +85,14 @@ case "$1 ${2:-}" in
         endpoint="$2"
         if [[ "$endpoint" == *"/compare/"* ]]; then
             echo 0
-        elif [[ "$endpoint" == *"/protection/required_status_checks" ]]; then
+        elif [[ "$endpoint" == *"/branches/"* ]]; then
             if [[ -f "$MOCK_DIR/protection.err" ]]; then
                 cat "$MOCK_DIR/protection.err" >&2
                 exit 1
             elif [[ -f "$MOCK_DIR/protection.json" ]]; then
                 cat "$MOCK_DIR/protection.json"
             else
-                echo "gh: Branch not protected (HTTP 404)" >&2
-                exit 1
+                echo '{"protection":{"required_status_checks":{"enforcement_level":"off","contexts":[],"checks":[]}}}'
             fi
         else
             echo "unexpected api endpoint: $endpoint" >&2
@@ -192,7 +191,7 @@ assert_case "no-watch: ruleset required check missing" 1 "PENDING REQUIRED: PR R
 new_mock
 echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
 echo 'gh: Not Found (HTTP 404)' > "$MOCK_DIR/rules.err"
-echo '{"contexts":["ci-build"]}' > "$MOCK_DIR/protection.json"
+echo '{"protection":{"required_status_checks":{"enforcement_level":"non_admins","contexts":["ci-build"],"checks":[]}}}' > "$MOCK_DIR/protection.json"
 assert_case "no-watch: classic protection required check missing" 1 "PENDING REQUIRED: ci-build (not yet reported)"
 
 # 6. Required check reported NEUTRAL/skipping counts as reported -> READY
@@ -363,5 +362,29 @@ echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},
 echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},{"name":"release-gate","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_4.json"
 : > "$MOCK_DIR/runs_4.jsonl"
 assert_case "watch: reloads required checks when baseRefName changes" 0 "0 active workflow run(s), 1 missing required check(s)" --watch --timeout 10
+
+# 28. GitHub Free plan-gate HTTP 403 on rulesets is treated as unconfigured
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' > "$MOCK_DIR/rules.err"
+assert_case "no-watch: plan-gate 403 on rulesets treated as unconfigured" 0 "is READY for review"
+
+# 29. Other HTTP 403 on rulesets still fails loudly
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Resource not accessible by integration (HTTP 403)' > "$MOCK_DIR/rules.err"
+assert_case "no-watch: non-plan-gate 403 on rulesets fails loudly" 1 "failed to query required status checks"
+
+# 30. GitHub Free plan-gate HTTP 403 on branch endpoint is treated as unconfigured
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' > "$MOCK_DIR/protection.err"
+assert_case "no-watch: plan-gate 403 on branch protection treated as unconfigured" 0 "is READY for review"
+
+# 31. Other HTTP 403 on branch endpoint still fails loudly
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Resource not accessible by integration (HTTP 403)' > "$MOCK_DIR/protection.err"
+assert_case "no-watch: non-plan-gate 403 on branch protection fails loudly" 1 "failed to query required status checks"
 
 exit "$fails"

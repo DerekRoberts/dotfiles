@@ -110,6 +110,9 @@ gh_api_get_optional() {
         if grep -qE 'HTTP 404|"status":"404"' "$err_file"; then
             return 0
         fi
+        if grep -qE 'HTTP 403|"status":"403"' "$err_file" && grep -qi 'Upgrade to GitHub Pro or make this repository public to enable this feature' "$err_file"; then
+            return 0
+        fi
         cat "$err_file" >&2
         return "$status"
     fi
@@ -225,14 +228,14 @@ fetch_required_contexts() {
         fi
     fi
 
-    # Classic branch protection
+    # Classic branch protection via read-only branch endpoint (avoids admin-only 403/404)
     : > "$WORK_TMP/gh_api.err"
-    prot_raw="$(gh_api_get_optional "$rem_budget" 0 "repos/$owner/$name/branches/$encoded_base/protection/required_status_checks")" || status=$?
+    prot_raw="$(gh_api_get_optional "$rem_budget" 0 "repos/$owner/$name/branches/$encoded_base")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         return "$status"
     fi
     if [[ -n "$prot_raw" ]]; then
-        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')" || return 65
+        prot_json="$(printf '%s' "$prot_raw" | jq '(.protection.required_status_checks // {}) | if .enforcement_level == "off" then [] else ([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0)) | unique) end')" || return 65
     fi
 
     jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique' || return 65
