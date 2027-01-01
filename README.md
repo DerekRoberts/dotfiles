@@ -68,6 +68,10 @@ source ~/.bashrc
 | `OC_VERSION` | `latest` | Override version tag for `oc` |
 | `HELM_VERSION` | `latest` | Override version tag for `helm` (e.g. `v4.3.1`) |
 | `DOTFILES_REPOS_FILE` | *(auto)* | Override repos file for `scripts/clone-repos.sh` (defaults to `~/Repos/brain/config/repos.txt`, `~/.config/dotfiles/repos.txt`, then `config/repos.txt`) |
+| `BACKUP_LABEL_PREFIX` | `DT14-BACKUP` | Partition label prefix matched by `dt14-backup` and `dev.sh` |
+| `BACKUP_MARKER_FILE` | `.dt14-backup-target` | Marker file required on backup target media |
+| `BACKUP_NOTIFY_TITLE` | `dt14 media backup` / `dt14 Dropbox backup` | Desktop notification title for backup scripts |
+| `GITIGNORE_URL` | `bcgov/quickstart-openshift` `.gitignore` | Upstream template fetched by `scripts/git-setup.sh` |
 
 ## AI Agent Guardrails
 

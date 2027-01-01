@@ -103,20 +103,22 @@ configure_restic_backup() {
     fi
 
     if [[ -t 0 && -t 1 && -z "${CI:-}" ]] && command -v lsblk &>/dev/null; then
+        local label_prefix="${BACKUP_LABEL_PREFIX:-DT14-BACKUP}"
+        local marker_file="${BACKUP_MARKER_FILE:-.dt14-backup-target}"
         local lsblk_out dev label mount_point
         lsblk_out="$(lsblk -rno PATH,LABEL 2>/dev/null || true)"
         while IFS=' ' read -r -u 3 dev label; do
-            [[ -n "$dev" && "$label" =~ ^DT14-BACKUP($|-) ]] || continue
+            [[ -n "$dev" && "$label" =~ ^"${label_prefix}"($|-) ]] || continue
             mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
             if [[ -z "$mount_point" ]] && command -v udisksctl &>/dev/null; then
                 udisksctl mount -b "$dev" --no-user-interaction >/dev/null 2>&1 || true
                 mount_point="$(findmnt -n -o TARGET -S "$dev" 2>/dev/null | head -n1 || true)"
             fi
-            [[ -n "$mount_point" && -d "$mount_point" && ! -f "$mount_point/.dt14-backup-target" ]] || continue
-            read -r -p "Mark $label ($mount_point) as a dt14 backup target? [y/N] " reply
+            [[ -n "$mount_point" && -d "$mount_point" && ! -f "$mount_point/$marker_file" ]] || continue
+            read -r -p "Mark $label ($mount_point) as a backup target? [y/N] " reply
             if [[ "$reply" =~ ^[Yy]$ ]]; then
-                touch "$mount_point/.dt14-backup-target"
-                success "Created $mount_point/.dt14-backup-target"
+                touch "$mount_point/$marker_file"
+                success "Created $mount_point/$marker_file"
             fi
         done 3<<< "$lsblk_out"
     fi
