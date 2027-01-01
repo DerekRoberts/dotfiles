@@ -96,8 +96,10 @@ list_failures() {
 # (including outdated threads).
 filter_unresolved_threads() {
     echo "$1" | jq -e '
-        if (.errors | type) == "array" and (.errors | length) > 0 then
-            error(.errors[0].message // "graphql error")
+        if type != "object" then
+            error("missing reviewThreads nodes")
+        elif (.errors | type) == "array" and (.errors | length) > 0 then
+            error((.errors[0].message | strings) // "graphql error")
         elif (.data.repository.pullRequest.reviewThreads.nodes | type) == "array" then
             [.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)]
         else
@@ -153,7 +155,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
         fi
         return 1
     fi
-    filter_unresolved_threads "$out" 2>>"$err_file"
+    filter_unresolved_threads "$out" 2>"$err_file"
 }
 
 print_stuck() {
@@ -169,12 +171,14 @@ print_stuck() {
 # CANCELLED), an unresolved review thread appears, or the cap is hit. Prints
 # progress; returns 0 (done, no failures), 1 (failed or unresolved threads),
 # 3 (stuck).
+threads_err_file=""
+trap 'rm -f "$threads_err_file"' EXIT
+
 wait_for_ci() {
     local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
-    local threads_json threads_status unresolved_count threads_err_file threads_err last_threads_err=""
+    local threads_json threads_status unresolved_count threads_err last_threads_err=""
     local reason_note
     threads_err_file="$(mktemp)"
-    trap 'rm -f "${threads_err_file:-}"' EXIT
     start_time="$(date +%s)"
 
     while true; do

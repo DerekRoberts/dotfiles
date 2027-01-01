@@ -163,20 +163,21 @@ else
     fail "transient graphql error retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
 
-# 4b. Malformed / GraphQL errors[] / empty stdout retry cleanly in loop
+# 4b. Malformed / GraphQL errors[] / empty / non-object payloads retry cleanly in loop
 d="$TMP/c4b"; mkdir -p "$d"
-printf '%s\n%s\n%s\n%s\n%s\n' "$PENDING" "$PENDING" "$PENDING" "$PENDING" "$PASSING" > "$d/checks_seq"
-printf '%s\n%s\n%s\n%s\n%s\n' '{"errors":[{"message":"rate limit"}]}' '' 'not json' '{"data":{}}' "$GQL_NO_THREADS" > "$d/graphql_seq"
+printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' "$PENDING" "$PENDING" "$PENDING" "$PENDING" "$PENDING" "$PENDING" "$PASSING" > "$d/checks_seq"
+printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n' '{"errors":[{"message":"rate limit"}]}' '{"errors":[{"message":{"a":1}}]}' '' 'not json' '[]' '{"data":{}}' "$GQL_NO_THREADS" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
-    && [[ "$(cat "$d/graphql_count")" -eq 5 ]] \
+    && [[ "$(cat "$d/graphql_count")" -eq 7 ]] \
     && grep -q 'could not check review threads.*rate limit' <<<"$LAST_OUT" \
+    && grep -q 'could not check review threads.*graphql error' <<<"$LAST_OUT" \
     && grep -q 'could not check review threads.*empty graphql response' <<<"$LAST_OUT" \
     && grep -q 'could not check review threads.*Invalid numeric literal' <<<"$LAST_OUT" \
     && grep -q 'could not check review threads.*missing reviewThreads nodes' <<<"$LAST_OUT" \
     && ! grep -q 'jq:' <<<"$LAST_OUT" \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
-    pass "retries GraphQL errors[], empty, invalid JSON, and missing nodes with clean reasons"
+    pass "retries GraphQL errors[], non-string error, empty, invalid JSON, non-object, and missing nodes with clean reasons"
 else
     fail "graphql malformed payloads retry (rc=$LAST_RC gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
@@ -272,7 +273,7 @@ cat > "$d/slowbin/sleep" <<EOF
 exec "$REAL_SLEEP" 1
 EOF
 chmod +x "$d/slowbin/sleep"
-out="$(MOCK_DIR="$d" PATH="$d/slowbin:$PATH" "$CHECK" 42 --repo owner/repo --watch --timeout 2 2>&1)" && rc=0 || rc=$?
+out="$(MOCK_DIR="$d" PATH="$d/slowbin:$PATH" "$CHECK" 42 --repo owner/repo --watch --timeout 3 2>&1)" && rc=0 || rc=$?
 note_count="$(grep -c 'could not check review threads' <<<"$out" || true)"
 if [[ "$rc" -eq 3 ]] \
     && [[ "$(cat "$d/graphql_count")" -ge 2 ]] \
