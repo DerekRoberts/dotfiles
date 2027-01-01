@@ -5,8 +5,9 @@
 #   3. CI checks have 0 pending and 0 failing (CANCELLED/TIMED_OUT/FAILURE count as fail).
 #   4. Unresolved reviewThreads == 0 (including outdated threads).
 #
-# After a push, --watch waits for this PR's checks (fail-fast) with a 30-minute
-# cap. The script does the waiting so the caller is not burning AI credits.
+# After a push, --watch waits for this PR's checks (fail-fast on CI failures or
+# unresolved review threads) with a 30-minute cap. The script does the waiting
+# so the caller is not burning AI credits.
 # Exit 0 if Ready, 1 if not Ready or a check failed, 2 on usage error, 3 if the
 # cap was hit (stuck, not failed): leave the PR not-Ready for a later pass.
 #
@@ -91,11 +92,67 @@ list_failures() {
     echo "$1" | jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "    - " + (if .bucket == "cancel" then "CANCELLED: " else "FAILED: " end) + .name'
 }
 
+# Shared helpers for extracting and formatting unresolved review threads
+# (including outdated threads).
+filter_unresolved_threads() {
+    echo "$1" | jq -e '
+        (.data.repository.pullRequest.reviewThreads.nodes) as $nodes
+        | if ($nodes | type) == "array" then
+            [$nodes[] | select(.isResolved == false)]
+          else
+            error("missing reviewThreads nodes")
+          end
+    '
+}
+
+print_unresolved_threads() {
+    echo "$1" | jq -r '.[] | "    - Thread " + .id + " by @" + (.comments.nodes[0].author.login // "unknown") + " on " + (.comments.nodes[0].path // "file") + ":" + ((.comments.nodes[0].line // 0)|tostring)'
+}
+
+fetch_unresolved_threads() {
+    # Bound the request by a remaining-seconds budget when one is passed, so a
+    # slow GitHub call cannot run past the watch cap unnoticed.
+    local budget="${1:-}"
+    # shellcheck disable=SC2016
+    local query='
+query($owner: String!, $name: String!, $pr: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          comments(first: 1) {
+            nodes {
+              path
+              line
+              author { login }
+            }
+          }
+        }
+      }
+    }
+  }
+}'
+    local out=""
+    if [[ -n "$budget" ]] && command -v timeout >/dev/null 2>&1; then
+        if [[ "$budget" -lt 1 ]]; then
+            return 124
+        fi
+        out="$(timeout "${budget}s" gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>/dev/null)" || return $?
+    else
+        out="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>/dev/null)" || return $?
+    fi
+    filter_unresolved_threads "$out"
+}
+
 # Wait for this PR's checks until they all finish, any one fails (including
-# CANCELLED), or the cap is hit. Prints progress; returns 0 (done, no
-# failures), 1 (failed), 3 (stuck).
+# CANCELLED), an unresolved review thread appears, or the cap is hit. Prints
+# progress; returns 0 (done, no failures), 1 (failed or unresolved threads),
+# 3 (stuck).
 wait_for_ci() {
     local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
+    local threads_json threads_status unresolved_count
     start_time="$(date +%s)"
 
     while true; do
@@ -136,6 +193,33 @@ wait_for_ci() {
             # Conclusive completion, even if the fetch landed just past the cap.
             echo "CI checks finished on $repo #$pr (${elapsed}s; 0 pending, 0 failing)."
             return 0
+        fi
+
+        if [[ "$remaining" -le 0 ]]; then
+            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            return 3
+        fi
+
+        # Fail fast on unresolved review threads while CI is still pending.
+        threads_status=0
+        threads_json="$(fetch_unresolved_threads "$remaining")" || threads_status=$?
+        current_time="$(date +%s)"
+        elapsed=$((current_time - start_time))
+        remaining=$((timeout - elapsed))
+
+        if [[ "$threads_status" -ne 0 ]]; then
+            if [[ "$remaining" -le 0 || "$threads_status" -eq 124 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+            echo "Note: could not check review threads on $repo #$pr; retrying..." >&2
+        else
+            unresolved_count="$(echo "$threads_json" | jq 'length')"
+            if [[ "$unresolved_count" -gt 0 ]]; then
+                echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI is still pending)."
+                print_unresolved_threads "$threads_json"
+                return 1
+            fi
         fi
 
         if [[ "$remaining" -le 0 ]]; then
@@ -241,14 +325,14 @@ query($owner: String!, $name: String!, $pr: Int!) {
 
     # 4. Review threads
     local unresolved_threads
-    unresolved_threads="$(echo "$pr_data" | jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)]')"
+    unresolved_threads="$(filter_unresolved_threads "$pr_data")"
     local unresolved_count
     unresolved_count="$(echo "$unresolved_threads" | jq 'length')"
     if [[ "$unresolved_count" -eq 0 ]]; then
         echo "  ✓ Review threads: 0 unresolved"
     else
         echo "  ✗ Review threads: $unresolved_count unresolved threads block Ready"
-        echo "$unresolved_threads" | jq -r '.[] | "    - Thread " + .id + " by @" + (.comments.nodes[0].author.login // "unknown") + " on " + (.comments.nodes[0].path // "file") + ":" + ((.comments.nodes[0].line // 0)|tostring)'
+        print_unresolved_threads "$unresolved_threads"
         failed=1
     fi
 
