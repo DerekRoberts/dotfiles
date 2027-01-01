@@ -636,7 +636,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
     else
         if [[ "$checks_ok" -eq 1 && "$runs_ok" -eq 1 && "$req_ok" -eq 1 ]]; then
             echo "  ✗ CI Checks: ${status_state:-UNKNOWN} ($total_pending pending, $failing_count failing)"
-        elif [[ "$failing_count" -gt 0 || "$total_pending" -gt 0 ]]; then
+        elif [[ "$failing_count" -gt 0 || "$total_pending" -gt 0 || ( "$checks_ok" -eq 1 && -n "$status_state" && "$status_state" != "SUCCESS" ) ]]; then
             echo "  ✗ CI Checks: ${status_state:-UNKNOWN} (incomplete status; $total_pending pending, $failing_count failing)"
         fi
         if [[ "$failing_count" -gt 0 ]]; then
