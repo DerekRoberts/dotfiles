@@ -110,9 +110,9 @@ print_unresolved_threads() {
 }
 
 fetch_unresolved_threads() {
-    # Bound the request by a remaining-seconds budget when one is passed, so a
-    # slow GitHub call cannot run past the watch cap unnoticed.
-    local budget="${1:-}"
+    # Bound the request by the remaining-seconds budget so a slow GitHub call
+    # cannot run past the watch cap unnoticed.
+    local budget="$1"
     # shellcheck disable=SC2016
     local query='
 query($owner: String!, $name: String!, $pr: Int!) {
@@ -135,7 +135,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
   }
 }'
     local out=""
-    if [[ -n "$budget" ]] && command -v timeout >/dev/null 2>&1; then
+    if command -v timeout >/dev/null 2>&1; then
         if [[ "$budget" -lt 1 ]]; then
             return 124
         fi
@@ -143,7 +143,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
     else
         out="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>/dev/null)" || return $?
     fi
-    filter_unresolved_threads "$out"
+    filter_unresolved_threads "$out" 2>/dev/null
 }
 
 # Wait for this PR's checks until they all finish, any one fails (including
@@ -216,7 +216,11 @@ wait_for_ci() {
         else
             unresolved_count="$(echo "$threads_json" | jq 'length')"
             if [[ "$unresolved_count" -gt 0 ]]; then
-                echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI is still pending)."
+                if [[ "$check_count" -eq 0 ]]; then
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early before CI checks appeared)."
+                else
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI is still pending)."
+                fi
                 print_unresolved_threads "$threads_json"
                 return 1
             fi

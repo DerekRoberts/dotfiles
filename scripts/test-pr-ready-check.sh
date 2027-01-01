@@ -16,10 +16,10 @@ fail() { echo "FAIL $1"; fails=1; }
 
 mkdir -p "$TMP/bin"
 
-# Fake gh controlled by files in $MOCK_DIR:
-#   checks_seq: newline-delimited JSON files or inline JSON lines (last repeats)
+# Fake gh controlled by files in $MOCK_DIR and env vars:
+#   checks_seq: newline-delimited JSON payloads (last repeats)
 #   graphql_seq: newline-delimited JSON payloads, "ERROR", or "SLEEP:<sec>" (last repeats)
-#   compare_behind: integer (default 0)
+#   MOCK_BEHIND: integer for compare behind_by (default 0)
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -70,9 +70,8 @@ exit 99
 EOF
 chmod +x "$TMP/bin/gh"
 
-# Fast fake sleep so polling loops complete immediately (real sleep stays
-# available as /usr/bin/sleep or /bin/sleep for timeout budget tests).
-REAL_SLEEP="$(command -v sleep)"
+# Fast fake sleep so polling loops complete immediately (real sleep stays on
+# PATH as `sleep` when use_fast_sleep=0 for timeout budget tests).
 cat > "$TMP/bin/fast-sleep" <<'EOF'
 #!/usr/bin/env bash
 exit 0
@@ -125,10 +124,11 @@ printf '%s\n' "$GQL_RESOLVED_ONLY" > "$d/graphql_seq"
 run_case "$d" 1 --watch --timeout 30
 if [[ "$LAST_RC" -eq 0 ]] \
     && [[ "$(cat "$d/checks_count")" -eq 3 ]] \
+    && [[ "$(cat "$d/graphql_count")" -eq 2 ]] \
     && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
     pass "waits when only resolved threads exist and passes when CI completes"
 else
-    fail "wait on resolved-only threads (rc=$LAST_RC checks=$(cat "$d/checks_count" 2>/dev/null || echo 0)): $LAST_OUT"
+    fail "wait on resolved-only threads (rc=$LAST_RC checks=$(cat "$d/checks_count" 2>/dev/null || echo 0) gql=$(cat "$d/graphql_count" 2>/dev/null || echo 0)): $LAST_OUT"
 fi
 
 # 3. CI failure takes precedence over unresolved thread
@@ -158,6 +158,33 @@ else
     fail "transient graphql error retry (rc=$LAST_RC): $LAST_OUT"
 fi
 
+# 4b. Malformed / missing reviewThreads.nodes payload retries cleanly
+d="$TMP/c4b"; mkdir -p "$d"
+printf '%s\n%s\n' "$PENDING" "$PASSING" > "$d/checks_seq"
+printf '%s\n%s\n' '{"data":{}}' "$GQL_NO_THREADS" > "$d/graphql_seq"
+run_case "$d" 1 --watch --timeout 30
+if [[ "$LAST_RC" -eq 0 ]] \
+    && grep -q 'could not check review threads' <<<"$LAST_OUT" \
+    && ! grep -q 'jq:' <<<"$LAST_OUT" \
+    && grep -q 'PR #42 is READY for review.' <<<"$LAST_OUT"; then
+    pass "retries missing reviewThreads.nodes payload cleanly without raw jq stderr"
+else
+    fail "missing reviewThreads.nodes retry (rc=$LAST_RC): $LAST_OUT"
+fi
+
+# 4c. Early exit wording when no CI checks have appeared yet
+d="$TMP/c4c"; mkdir -p "$d"
+printf '%s\n' '[]' > "$d/checks_seq"
+printf '%s\n' "$GQL_UNRESOLVED" > "$d/graphql_seq"
+run_case "$d" 1 --watch --timeout 30
+if [[ "$LAST_RC" -eq 1 ]] \
+    && grep -q 'before CI checks appeared' <<<"$LAST_OUT" \
+    && grep -q 'PRRT_123' <<<"$LAST_OUT"; then
+    pass "reports accurate wording when unresolved thread appears before CI checks"
+else
+    fail "early exit before CI checks (rc=$LAST_RC): $LAST_OUT"
+fi
+
 # 5. Non---watch behavior unchanged (exits 1 listing thread + pending CI)
 d="$TMP/c5"; mkdir -p "$d"
 printf '%s\n' "$PENDING" > "$d/checks_seq"
@@ -177,7 +204,7 @@ d="$TMP/c6"; mkdir -p "$d"
 printf '%s\n' "$PENDING" > "$d/checks_seq"
 printf '%s\n' "SLEEP:10" > "$d/graphql_seq"
 start_ts="$(date +%s)"
-out="$(MOCK_DIR="$d" PATH="$TMP/bin:$(dirname "$REAL_SLEEP"):$PATH" "$CHECK" 42 --repo owner/repo --watch --timeout 2 2>&1)" && rc=0 || rc=$?
+out="$(MOCK_DIR="$d" PATH="$TMP/bin:$PATH" "$CHECK" 42 --repo owner/repo --watch --timeout 2 2>&1)" && rc=0 || rc=$?
 end_ts="$(date +%s)"
 elapsed=$((end_ts - start_ts))
 if [[ "$rc" -eq 3 ]] && [[ "$elapsed" -le 5 ]] && grep -q 'STUCK:' <<<"$out"; then
