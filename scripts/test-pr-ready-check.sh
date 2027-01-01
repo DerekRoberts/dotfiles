@@ -292,4 +292,14 @@ new_mock
 : > "$MOCK_DIR/checks.json"
 assert_case "watch: empty checks JSON fails loudly" 1 "Invalid CI checks JSON" --watch --timeout 10
 
+# 22. no-watch: malformed JSON from gh pr checks fails cleanly without raw jq error
+new_mock
+echo 'not-json' > "$MOCK_DIR/checks.json"
+assert_case "no-watch: malformed checks JSON fails cleanly" 1 "invalid JSON returned for check runs"
+
+# 23. no-watch: empty output from gh pr checks fails cleanly without raw jq error
+new_mock
+: > "$MOCK_DIR/checks.json"
+assert_case "no-watch: empty checks JSON fails cleanly" 1 "invalid JSON returned for check runs"
+
 exit "$fails"

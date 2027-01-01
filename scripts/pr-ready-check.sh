@@ -178,6 +178,10 @@ is_permanent_api_error() {
     grep -qE 'HTTP (401|404)|"status":"(401|404)"' "$err_file"
 }
 
+json_array_len() {
+    printf '%s' "$1" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end'
+}
+
 fetch_required_contexts() {
     local base_ref="$1"
     local budget="${2:-}"
@@ -272,7 +276,7 @@ wait_for_ci() {
             checks_json="[]"
         fi
 
-        check_count="$(printf '%s' "$checks_json" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end')" || {
+        check_count="$(json_array_len "$checks_json")" || {
             echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
             return 1
         }
@@ -317,7 +321,7 @@ wait_for_ci() {
             active_runs_json="[]"
         fi
 
-        active_run_count="$(printf '%s' "$active_runs_json" | jq -ser 'if length == 1 and (.[0] | type == "array") then .[0] | length else error("expected JSON array") end')" || {
+        active_run_count="$(json_array_len "$active_runs_json")" || {
             echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
             return 1
         }
@@ -463,9 +467,14 @@ query($owner: String!, $name: String!, $pr: Int!) {
         checks_ok=0
         checks_json="[]"
         failed=1
+    elif ! json_array_len "$checks_json" >/dev/null 2>&1; then
+        echo "  ✗ CI Checks: invalid JSON returned for check runs"
+        checks_ok=0
+        checks_json="[]"
+        failed=1
     else
-        pending_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "pending")] | length')"
-        failing_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
+        pending_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "pending")] | length')"
+        failing_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
     fi
 
     if ! active_runs_json="$(fetch_active_runs "$head_oid")"; then
@@ -473,8 +482,11 @@ query($owner: String!, $name: String!, $pr: Int!) {
         runs_ok=0
         active_runs_json="[]"
         failed=1
-    else
-        active_run_count="$(echo "$active_runs_json" | jq 'length')"
+    elif ! active_run_count="$(json_array_len "$active_runs_json" 2>/dev/null)"; then
+        echo "  ✗ Workflow runs: invalid JSON returned for active workflow runs"
+        runs_ok=0
+        active_runs_json="[]"
+        failed=1
     fi
 
     if ! required_json="$(fetch_required_contexts "$base_ref")"; then
