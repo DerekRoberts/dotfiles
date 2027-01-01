@@ -204,17 +204,18 @@ fetch_required_contexts() {
     local encoded_base rules_json="[]" prot_json="[]" status=0
     local rules_raw prot_raw start_ts rem_budget=""
 
-    encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')" || return $?
+    encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')" || return 65
     start_ts="$(date +%s)"
     rem_budget="$budget"
 
     # Repository rulesets (modern GitHub branch protection)
+    : > "$WORK_TMP/gh_api.err"
     rules_raw="$(gh_api_get_optional "$rem_budget" 1 "repos/$owner/$name/rules/branches/$encoded_base?per_page=100")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         return "$status"
     fi
     if [[ -n "$rules_raw" ]]; then
-        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')" || return $?
+        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')" || return 65
     fi
 
     if [[ -n "$budget" ]]; then
@@ -225,15 +226,16 @@ fetch_required_contexts() {
     fi
 
     # Classic branch protection
+    : > "$WORK_TMP/gh_api.err"
     prot_raw="$(gh_api_get_optional "$rem_budget" 0 "repos/$owner/$name/branches/$encoded_base/protection/required_status_checks")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         return "$status"
     fi
     if [[ -n "$prot_raw" ]]; then
-        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')" || return $?
+        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')" || return 65
     fi
 
-    jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique'
+    jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique' || return 65
 }
 
 missing_required_contexts() {
@@ -322,17 +324,34 @@ wait_for_ci() {
                     return 3
                 fi
                 req_status=0
-                required_json="$(fetch_required_contexts "$new_base_ref" "$remaining")" || req_status=$?
+                new_required_json="$(fetch_required_contexts "$new_base_ref" "$remaining")" || req_status=$?
                 current_time="$(date +%s)"
                 elapsed=$((current_time - start_time))
                 remaining=$((timeout - elapsed))
                 if [[ "$req_status" -eq 124 ]]; then
                     echo "STUCK: Timed out querying required checks for $repo #$pr after ${timeout}s." >&2
                     return 3
-                elif [[ "$req_status" -ne 0 ]]; then
-                    echo "FAIL: Could not query required status checks for $repo #$pr ($new_base_ref)" >&2
+                elif [[ "$req_status" -eq 65 ]]; then
+                    echo "FAIL: Invalid required status checks JSON for $repo #$pr ($new_base_ref)." >&2
                     return 1
+                elif [[ "$req_status" -ne 0 ]]; then
+                    if is_permanent_api_error "$WORK_TMP/gh_api.err"; then
+                        echo "FAIL: Permanent API error querying required status checks for $repo #$pr ($new_base_ref)." >&2
+                        return 1
+                    fi
+                    if [[ "$remaining" -le 0 ]]; then
+                        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                        return 3
+                    fi
+                    echo "Waiting for required status checks query for $repo #$pr ($new_base_ref; ${elapsed}s / ${timeout}s)..."
+                    sleep_for=10
+                    if [[ "$remaining" -lt "$sleep_for" ]]; then
+                        sleep_for="$remaining"
+                    fi
+                    sleep "$sleep_for"
+                    continue
                 fi
+                required_json="$new_required_json"
                 base_ref="$new_base_ref"
             fi
             if [[ "$remaining" -le 0 ]]; then
@@ -650,12 +669,14 @@ if [[ "$watch" -eq 1 ]]; then
         exit 1
     fi
 
-    head_oid="$(echo "$meta_json" | jq -r '.data.repository.pullRequest.headRefOid // empty')"
-    base_ref="$(echo "$meta_json" | jq -r '.data.repository.pullRequest.baseRefName // empty')"
-    if [[ -z "$head_oid" || -z "$base_ref" ]]; then
-        echo "FAIL: Could not resolve headRefOid/baseRefName for $repo #$pr" >&2
+    head_oid="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.headRefOid // empty')" || {
+        echo "FAIL: Could not resolve headRefOid for $repo #$pr." >&2
         exit 1
-    fi
+    }
+    base_ref="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.baseRefName // empty')" || {
+        echo "FAIL: Could not resolve baseRefName for $repo #$pr." >&2
+        exit 1
+    }
 
     remaining=$((timeout - ($(date +%s) - watch_start)))
     req_status=0

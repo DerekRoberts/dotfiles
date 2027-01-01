@@ -49,6 +49,7 @@ case "$1 ${2:-}" in
     "api --paginate")
         endpoint="$3"
         if [[ "$endpoint" == *"/actions/runs?"* ]]; then
+            printf '%s\n' "$endpoint" >> "$MOCK_DIR/runs_endpoints.log"
             n=0
             [[ -f "$runs_count_file" ]] && n="$(cat "$runs_count_file")"
             n=$((n + 1))
@@ -65,7 +66,9 @@ case "$1 ${2:-}" in
                 cat "$MOCK_DIR/runs.jsonl"
             fi
         elif [[ "$endpoint" == *"/rules/branches/"* ]]; then
-            if [[ -f "$MOCK_DIR/rules.err" ]]; then
+            if [[ "$endpoint" == *"/rules/branches/release"* && -f "$MOCK_DIR/rules_release.json" ]]; then
+                cat "$MOCK_DIR/rules_release.json"
+            elif [[ -f "$MOCK_DIR/rules.err" ]]; then
                 cat "$MOCK_DIR/rules.err" >&2
                 exit 1
             elif [[ -f "$MOCK_DIR/rules.json" ]]; then
@@ -335,5 +338,28 @@ echo '{"name":"PR","status":"queued"}' > "$MOCK_DIR/runs_1.jsonl"
 : > "$MOCK_DIR/runs_2.jsonl"
 : > "$MOCK_DIR/runs_3.jsonl"
 assert_case "watch: refreshes headRefOid on subsequent polls" 0 "Detected new head commit" --watch --timeout 10
+if grep -qF "head_sha=1111111000000000000000000000000000000000" "$MOCK_DIR/runs_endpoints.log"; then
+    echo "ok   watch: queries actions/runs with refreshed head_sha"
+else
+    echo "FAIL watch: actions/runs did not use refreshed head_sha"
+    cat "$MOCK_DIR/runs_endpoints.log" >&2 || true
+    fails=1
+fi
+
+# 27. --watch: baseRefName changes mid-poll; reloads required checks for new base
+new_mock
+cp "$MOCK_DIR/graphql.json" "$MOCK_DIR/graphql_1.json"
+sed 's/"baseRefName": "main"/"baseRefName": "release"/' "$MOCK_DIR/graphql.json" > "$MOCK_DIR/graphql_2.json"
+cp "$MOCK_DIR/graphql_2.json" "$MOCK_DIR/graphql_3.json"
+echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"GitGuardian Security Checks"},{"context":"release-gate"}]}}]' > "$MOCK_DIR/rules_release.json"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_1.json"
+echo '{"name":"PR","status":"queued"}' > "$MOCK_DIR/runs_1.jsonl"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_2.json"
+: > "$MOCK_DIR/runs_2.jsonl"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},{"name":"release-gate","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_3.json"
+: > "$MOCK_DIR/runs_3.jsonl"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},{"name":"release-gate","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_4.json"
+: > "$MOCK_DIR/runs_4.jsonl"
+assert_case "watch: reloads required checks when baseRefName changes" 0 "0 active workflow run(s), 1 missing required check(s)" --watch --timeout 10
 
 exit "$fails"
