@@ -95,11 +95,11 @@ list_failures() {
 # Shared helpers for extracting and formatting unresolved review threads
 # (including outdated threads).
 filter_unresolved_threads() {
-    echo "$1" | jq -e '
+    printf '%s\n' "$1" | jq -e '
         if type != "object" then
             error("missing reviewThreads nodes")
         elif (.errors | type) == "array" and (.errors | length) > 0 then
-            error((.errors[0].message | strings) // "graphql error")
+            error((.errors[0] | objects | .message | strings | select(length > 0)) // "graphql error")
         elif (.data.repository.pullRequest.reviewThreads.nodes | type) == "array" then
             [.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)]
         else
@@ -109,7 +109,7 @@ filter_unresolved_threads() {
 }
 
 print_unresolved_threads() {
-    echo "$1" | jq -r '.[] | "    - Thread " + .id + " by @" + (.comments.nodes[0].author.login // "unknown") + " on " + (.comments.nodes[0].path // "file") + ":" + ((.comments.nodes[0].line // 0)|tostring)'
+    printf '%s\n' "$1" | jq -r '.[] | "    - Thread " + .id + " by @" + (.comments.nodes[0].author.login // "unknown") + " on " + (.comments.nodes[0].path // "file") + ":" + ((.comments.nodes[0].line // 0)|tostring)'
 }
 
 fetch_unresolved_threads() {
@@ -149,7 +149,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
     else
         out="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>"$err_file")" || return $?
     fi
-    if [[ -z "$out" ]]; then
+    if [[ -z "${out//[[:space:]]/}" ]]; then
         if [[ ! -s "$err_file" ]]; then
             echo "empty graphql response" > "$err_file"
         fi
@@ -159,7 +159,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
 }
 
 print_stuck() {
-    local last_err="${1:-}"
+    local last_err="$1"
     if [[ -n "$last_err" ]]; then
         echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s (last review thread error: $last_err). Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
     else
@@ -172,7 +172,7 @@ print_stuck() {
 # progress; returns 0 (done, no failures), 1 (failed or unresolved threads),
 # 3 (stuck).
 threads_err_file=""
-trap 'rm -f "$threads_err_file"' EXIT
+trap 'if [[ -n "$threads_err_file" ]]; then rm -f "$threads_err_file"; fi' EXIT
 
 wait_for_ci() {
     local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
