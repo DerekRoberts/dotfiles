@@ -52,6 +52,15 @@ case "$1 ${2:-}" in
             elif [[ -f "$MOCK_DIR/runs.jsonl" ]]; then
                 cat "$MOCK_DIR/runs.jsonl"
             fi
+        elif [[ "$endpoint" == *"/rules/branches/"* ]]; then
+            if [[ -f "$MOCK_DIR/rules.err" ]]; then
+                cat "$MOCK_DIR/rules.err" >&2
+                exit 1
+            elif [[ -f "$MOCK_DIR/rules.json" ]]; then
+                cat "$MOCK_DIR/rules.json"
+            else
+                echo "[]"
+            fi
         else
             echo "unexpected paginated endpoint: $endpoint" >&2
             exit 1
@@ -94,9 +103,10 @@ EOF
 chmod +x "$TMP/bin/gh"
 
 # Shorten watch sleeps so tests finish quickly while still using real wall-clock timeout.
-cat > "$TMP/bin/sleep" <<'EOF'
+REAL_SLEEP="$(command -v sleep)"
+cat > "$TMP/bin/sleep" <<EOF
 #!/usr/bin/env bash
-exec /usr/bin/sleep 0.25
+exec "$REAL_SLEEP" 0.25
 EOF
 chmod +x "$TMP/bin/sleep"
 
@@ -238,5 +248,47 @@ new_mock
 echo '[{"name":"PR","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
 echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"PR Results"}]}}]' > "$MOCK_DIR/rules.json"
 assert_case "no-watch: substring check name does not satisfy required check" 1 "PENDING REQUIRED: PR Results (not yet reported)"
+
+# 15. --watch: missing required check with zero active workflow runs waits then READY
+new_mock
+echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"GitGuardian Security Checks"},{"context":"PR Results"}]}}]' > "$MOCK_DIR/rules.json"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_1.json"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},{"name":"PR Results","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_2.json"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"},{"name":"PR Results","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_3.json"
+assert_case "watch: waits for missing required check with zero active runs" 0 "0 active workflow run(s), 1 missing required check(s)" --watch --timeout 10
+
+# 16. Ruleset with null/empty context entries is ignored safely
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"GitGuardian Security Checks"},{"context":null},{"context":""},{}]}}]' > "$MOCK_DIR/rules.json"
+assert_case "no-watch: null and empty required contexts are ignored" 0 "is READY for review"
+
+# 17. fetch_checks API error does not emit spurious PENDING REQUIRED lines
+new_mock
+echo 'gh: Internal Server Error (HTTP 500)' > "$MOCK_DIR/checks.err"
+echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"PR Results"}]}}]' > "$MOCK_DIR/rules.json"
+out_17="$("$SCRIPT" 1046 --repo MinionTech/vexilon 2>&1)" || rc_17=$?
+if [[ "${rc_17:-0}" -eq 1 ]] && grep -qF "failed to query check runs" <<< "$out_17" && ! grep -qF "PENDING REQUIRED" <<< "$out_17"; then
+    echo "ok   no-watch: checks API error suppresses spurious PENDING REQUIRED"
+else
+    echo "FAIL no-watch: checks API error suppresses spurious PENDING REQUIRED (rc=${rc_17:-0})"
+    printf '%s\n' "$out_17" | sed 's/^/     /'
+    fails=1
+fi
+
+# 18. --watch: permanent HTTP 404 from actions/runs fails fast (exit 1, not STUCK 3)
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Not Found (HTTP 404)' > "$MOCK_DIR/runs.err"
+assert_case "watch: permanent 404 on actions/runs fails fast" 1 "Permanent API error querying workflow runs" --watch --timeout 10
+
+# 19. Paginated rulesets output (multiple JSON arrays concatenated) merges cleanly
+new_mock
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+printf '%s\n%s\n' \
+    '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"GitGuardian Security Checks"}]}}]' \
+    '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"PR Results"}]}}]' \
+    > "$MOCK_DIR/rules.json"
+assert_case "no-watch: paginated rulesets merge required contexts" 1 "PENDING REQUIRED: PR Results (not yet reported)"
 
 exit "$fails"

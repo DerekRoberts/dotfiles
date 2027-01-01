@@ -69,6 +69,11 @@ fi
 owner="${repo%%/*}"
 name="${repo#*/}"
 
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "$WORK_TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 run_with_budget() {
     # Bound a command by a remaining-seconds budget when one is passed, so a
     # slow GitHub call cannot run past the watch cap unnoticed.
@@ -85,27 +90,29 @@ run_with_budget() {
 }
 
 gh_api_get_optional() {
-    # Run gh api GET; treat HTTP 404 as "not configured" (exit 0, empty stdout).
-    # Propagate timeouts (124) and other errors so outages fail loudly.
+    # Run gh api GET (optionally paginated); treat HTTP 404 as "not configured"
+    # (exit 0, empty stdout). Propagate timeouts (124) and other errors loudly.
     local budget="$1"
-    local endpoint="$2"
-    local err_file out status=0
-    err_file="$(mktemp)"
-    out="$(run_with_budget "$budget" gh api "$endpoint" 2>"$err_file")" || status=$?
+    local paginate="$2"
+    local endpoint="$3"
+    local err_file="$WORK_TMP/gh_api.err"
+    local out status=0
+    local -a cmd=(gh api)
+    if [[ "$paginate" -eq 1 ]]; then
+        cmd+=(--paginate)
+    fi
+    cmd+=("$endpoint")
+    out="$(run_with_budget "$budget" "${cmd[@]}" 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         if [[ "$status" -eq 124 ]]; then
-            rm -f "$err_file"
             return 124
         fi
         if grep -qE 'HTTP 404|"status":"404"' "$err_file"; then
-            rm -f "$err_file"
             return 0
         fi
         cat "$err_file" >&2
-        rm -f "$err_file"
         return "$status"
     fi
-    rm -f "$err_file"
     printf '%s' "$out"
 }
 
@@ -128,35 +135,35 @@ fetch_checks() {
     # Bound the request by a remaining-seconds budget when one is passed.
     # Treat "no checks reported" as an empty array; propagate timeouts and other errors.
     local budget="${1:-}"
-    local err_file out status=0
-    err_file="$(mktemp)"
+    local err_file="${2:-$WORK_TMP/checks.err}"
+    local out status=0
     out="$(run_with_budget "$budget" gh pr checks "$pr" --repo "$repo" --json name,state,bucket 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         if [[ "$status" -eq 124 ]]; then
-            rm -f "$err_file"
             return 124
         fi
         if grep -qi 'no checks reported' "$err_file"; then
-            rm -f "$err_file"
             echo "[]"
             return 0
         fi
         cat "$err_file" >&2
-        rm -f "$err_file"
         return "$status"
     fi
-    rm -f "$err_file"
     printf '%s\n' "$out"
 }
 
 fetch_active_runs() {
     local head_oid="$1"
     local budget="${2:-}"
+    local err_file="${3:-$WORK_TMP/runs.err}"
     local out status=0
     # Return queued/in-progress/waiting/requested/pending workflow runs on head_oid.
     # Jobs for a queued run do not exist yet, so gh pr checks and statusCheckRollup omit them.
-    out="$(run_with_budget "$budget" gh api --paginate "repos/$owner/$name/actions/runs?head_sha=$head_oid&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | {name: (.name // "workflow"), status: (.status // "unknown")}')" || status=$?
+    out="$(run_with_budget "$budget" gh api --paginate "repos/$owner/$name/actions/runs?head_sha=$head_oid&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | {name: (.name // "workflow"), status: (.status // "unknown")}' 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -ne 124 ]]; then
+            cat "$err_file" >&2
+        fi
         return "$status"
     fi
     if [[ -z "$out" ]]; then
@@ -166,30 +173,44 @@ fetch_active_runs() {
     fi
 }
 
+is_permanent_api_error() {
+    local err_file="$1"
+    grep -qE 'HTTP (401|404)|"status":"(401|404)"' "$err_file"
+}
+
 fetch_required_contexts() {
     local base_ref="$1"
     local budget="${2:-}"
     local encoded_base rules_json="[]" prot_json="[]" status=0
-    local rules_raw prot_raw
+    local rules_raw prot_raw start_ts rem_budget=""
 
     encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')"
+    start_ts="$(date +%s)"
+    rem_budget="$budget"
 
     # Repository rulesets (modern GitHub branch protection)
-    rules_raw="$(gh_api_get_optional "$budget" "repos/$owner/$name/rules/branches/$encoded_base")" || status=$?
+    rules_raw="$(gh_api_get_optional "$rem_budget" 1 "repos/$owner/$name/rules/branches/$encoded_base?per_page=100")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         return "$status"
     fi
     if [[ -n "$rules_raw" ]]; then
-        rules_json="$(printf '%s' "$rules_raw" | jq '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context] | unique')"
+        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')"
+    fi
+
+    if [[ -n "$budget" ]]; then
+        rem_budget=$((budget - ($(date +%s) - start_ts)))
+        if [[ "$rem_budget" -lt 1 ]]; then
+            return 124
+        fi
     fi
 
     # Classic branch protection
-    prot_raw="$(gh_api_get_optional "$budget" "repos/$owner/$name/branches/$encoded_base/protection/required_status_checks")" || status=$?
+    prot_raw="$(gh_api_get_optional "$rem_budget" 0 "repos/$owner/$name/branches/$encoded_base/protection/required_status_checks")" || status=$?
     if [[ "$status" -ne 0 ]]; then
         return "$status"
     fi
     if [[ -n "$prot_raw" ]]; then
-        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context]) | unique')"
+        prot_json="$(printf '%s' "$prot_raw" | jq '([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0))) | unique')"
     fi
 
     jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique'
@@ -231,7 +252,7 @@ wait_for_ci() {
 
         checks_status=0
         checks_ok=1
-        checks_json="$(fetch_checks "$remaining")" || checks_status=$?
+        checks_json="$(fetch_checks "$remaining" "$WORK_TMP/checks.err")" || checks_status=$?
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
@@ -240,6 +261,10 @@ wait_for_ci() {
             if [[ "$remaining" -le 0 || "$checks_status" -eq 124 ]]; then
                 echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
                 return 3
+            fi
+            if is_permanent_api_error "$WORK_TMP/checks.err"; then
+                echo "FAIL: Permanent API error querying CI checks on $repo #$pr." >&2
+                return 1
             fi
             checks_ok=0
             checks_json="[]"
@@ -263,7 +288,7 @@ wait_for_ci() {
 
         runs_status=0
         runs_ok=1
-        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining")" || runs_status=$?
+        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining" "$WORK_TMP/runs.err")" || runs_status=$?
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
@@ -272,6 +297,10 @@ wait_for_ci() {
             if [[ "$remaining" -le 0 || "$runs_status" -eq 124 ]]; then
                 echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
                 return 3
+            fi
+            if is_permanent_api_error "$WORK_TMP/runs.err"; then
+                echo "FAIL: Permanent API error querying workflow runs on $repo #$pr." >&2
+                return 1
             fi
             runs_ok=0
             active_runs_json="[]"
@@ -433,7 +462,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
         req_ok=0
         required_json="[]"
         failed=1
-    else
+    elif [[ "$checks_ok" -eq 1 ]]; then
         missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")"
         missing_req_count="$(echo "$missing_req_json" | jq 'length')"
     fi
