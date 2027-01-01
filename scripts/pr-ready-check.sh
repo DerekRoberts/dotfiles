@@ -99,7 +99,7 @@ filter_unresolved_threads() {
         if type != "object" then
             error("missing reviewThreads nodes")
         elif (.errors | type) == "array" and (.errors | length) > 0 then
-            error((.errors[0] | objects | .message | strings | select(length > 0)) // "graphql error")
+            error((([.errors[] | objects | .message | strings | select(test("\\S"))] | .[0])) // "graphql error")
         elif (.data.repository.pullRequest.reviewThreads.nodes | type) == "array" then
             [.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)]
         else
@@ -150,7 +150,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
         out="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>"$err_file")" || return $?
     fi
     if [[ -z "${out//[[:space:]]/}" ]]; then
-        if [[ ! -s "$err_file" ]]; then
+        if [[ -z "$(tr -d '[:space:]' <"$err_file")" ]]; then
             echo "empty graphql response" > "$err_file"
         fi
         return 1
@@ -176,8 +176,8 @@ trap 'if [[ -n "$threads_err_file" ]]; then rm -f "$threads_err_file"; fi' EXIT
 
 wait_for_ci() {
     local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
-    local threads_json threads_status unresolved_count threads_err last_threads_err=""
-    local reason_note
+    local threads_json threads_status unresolved_count threads_err last_threads_err="" last_threads_key=""
+    local reason_note err_key
     threads_err_file="$(mktemp)"
     start_time="$(date +%s)"
 
@@ -230,26 +230,33 @@ wait_for_ci() {
         threads_status=0
         threads_json="$(fetch_unresolved_threads "$remaining" "$threads_err_file")" || threads_status=$?
         threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;s/^jq: parse error: //;p;q;}' "$threads_err_file" 2>/dev/null || true)"
+        if [[ -z "${threads_err//[[:space:]]/}" ]]; then
+            threads_err=""
+        fi
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
 
         if [[ "$threads_status" -ne 0 ]]; then
+            if [[ -n "$threads_err" ]]; then
+                last_threads_err="$threads_err"
+            fi
             if [[ "$remaining" -le 0 || "$threads_status" -eq 124 ]]; then
-                if [[ -n "$threads_err" ]]; then
-                    last_threads_err="$threads_err"
-                fi
                 print_stuck "$last_threads_err"
                 return 3
             fi
-            if [[ -z "$threads_err" ]]; then
-                echo "Note: could not check review threads on $repo #$pr; retrying..." >&2
-            elif [[ "$threads_err" != "$last_threads_err" ]]; then
-                echo "Note: could not check review threads on $repo #$pr ($threads_err); retrying..." >&2
-                last_threads_err="$threads_err"
+            err_key="${threads_err:-__EMPTY__}"
+            if [[ "$err_key" != "$last_threads_key" ]]; then
+                if [[ -n "$threads_err" ]]; then
+                    echo "Note: could not check review threads on $repo #$pr ($threads_err); retrying..." >&2
+                else
+                    echo "Note: could not check review threads on $repo #$pr; retrying..." >&2
+                fi
+                last_threads_key="$err_key"
             fi
         else
             last_threads_err=""
+            last_threads_key=""
             unresolved_count="$(echo "$threads_json" | jq 'length')"
             if [[ "$unresolved_count" -gt 0 ]]; then
                 if [[ "$fetch_status" -ne 0 ]]; then
