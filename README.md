@@ -67,6 +67,7 @@ source ~/.bashrc
 | `UPDATE` | `0` | Set `UPDATE=1` to re-check GitHub CLI tools (`scripts/setup/dev.sh --tools`), `oc` and `helm` |
 | `OC_VERSION` | `latest` | Override version tag for `oc` |
 | `HELM_VERSION` | `latest` | Override version tag for `helm` (e.g. `v4.3.1`) |
+| `DOTFILES_REPOS_FILE` | *(auto)* | Override repos file for `scripts/clone-repos.sh` (defaults to `~/Repos/brain/config/repos.txt`, `~/.config/dotfiles/repos.txt`, then `config/repos.txt`) |
 
 ## AI Agent Guardrails
 

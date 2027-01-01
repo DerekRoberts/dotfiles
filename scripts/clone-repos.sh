@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # clone-repos.sh — Declarative repo cloner
-# Reads config/repos.txt (SSH paths: org/repo), clones into ~/Repos/
+# Reads a repos file (SSH paths: org/repo), clones into ~/Repos/
+# Lookup order when --repos-file is omitted:
+#   1. $DOTFILES_REPOS_FILE
+#   2. $HOME/Repos/brain/config/repos.txt
+#   3. $HOME/.config/dotfiles/repos.txt
+#   4. <dotfiles>/config/repos.txt
 # Generates an SSH key if ~/.ssh/id_ed25519 is absent.
 #
 # Usage: scripts/clone-repos.sh [--repos-file PATH]
@@ -9,7 +14,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-REPOS_FILE="$REPO_DIR/config/repos.txt"
+REPOS_FILE=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -33,6 +38,18 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ -z "$REPOS_FILE" ]]; then
+    if [[ -n "${DOTFILES_REPOS_FILE:-}" ]]; then
+        REPOS_FILE="$DOTFILES_REPOS_FILE"
+    elif [[ -f "$HOME/Repos/brain/config/repos.txt" ]]; then
+        REPOS_FILE="$HOME/Repos/brain/config/repos.txt"
+    elif [[ -f "$HOME/.config/dotfiles/repos.txt" ]]; then
+        REPOS_FILE="$HOME/.config/dotfiles/repos.txt"
+    else
+        REPOS_FILE="$REPO_DIR/config/repos.txt"
+    fi
+fi
 
 CLONE_DIR="${HOME}/Repos"
 SSH_KEY="${HOME}/.ssh/id_ed25519"
