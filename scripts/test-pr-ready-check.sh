@@ -536,7 +536,7 @@ fi
 new_mock
 write_gql "$MOCK_DIR/graphql.json" '[]' '[{"message":"persistent boom"}]'
 echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
-out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 1 2>&1)" && rc=0 || rc=$?
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 3 2>&1)" && rc=0 || rc=$?
 if [[ "$rc" -eq 3 ]] \
     && [[ "$(grep -c 'could not check review threads' <<< "$out")" -eq 1 ]] \
     && grep -qE 'STUCK:.*last review thread error: persistent boom' <<< "$out"; then
