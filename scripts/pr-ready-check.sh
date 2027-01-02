@@ -150,6 +150,15 @@ query($owner: String!, $name: String!, $pr: Int!) {
     local out status=0
     out="$(run_with_budget "$budget" gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
+        # gh api graphql exits non-zero when a response contains .errors[], even
+        # alongside usable data. Pass partial responses through when both
+        # headRefOid and baseRefName are valid strings so wait_for_ci can keep
+        # polling CI and handle review-thread errors cleanly.
+        if [[ "$status" -ne 124 && -n "$out" ]] \
+            && printf '%s' "$out" | jq -e '(.errors | type) == "array" and (.data.repository.pullRequest.headRefOid | type == "string" and length > 0) and (.data.repository.pullRequest.baseRefName | type == "string" and length > 0)' >/dev/null 2>&1; then
+            printf '%s' "$out"
+            return 0
+        fi
         if [[ "$status" -ne 124 ]]; then
             cat "$err_file" >&2
         fi
@@ -218,6 +227,15 @@ fetch_active_runs() {
     # Jobs for a queued run do not exist yet, so gh pr checks and statusCheckRollup omit them.
     out="$(run_with_budget "$budget" gh api --paginate "repos/$owner/$name/actions/runs?head_sha=$head_oid&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | {name: (.name // "workflow"), status: (.status // "unknown")}' 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
+        # gh api graphql exits non-zero when a response contains .errors[], even
+        # alongside usable data. Pass partial responses through when both
+        # headRefOid and baseRefName are valid strings so wait_for_ci can keep
+        # polling CI and handle review-thread errors cleanly.
+        if [[ "$status" -ne 124 && -n "$out" ]] \
+            && printf '%s' "$out" | jq -e '(.errors | type) == "array" and (.data.repository.pullRequest.headRefOid | type == "string" and length > 0) and (.data.repository.pullRequest.baseRefName | type == "string" and length > 0)' >/dev/null 2>&1; then
+            printf '%s' "$out"
+            return 0
+        fi
         if [[ "$status" -ne 124 ]]; then
             cat "$err_file" >&2
         fi
@@ -316,8 +334,8 @@ wait_for_ci() {
     local checks_json active_runs_json missing_req_json
     local pending_count failing_count check_count active_run_count missing_req_count
     local checks_status runs_status checks_ok runs_ok
-    local threads_json threads_status unresolved_count threads_err last_threads_err="" last_threads_key=""
-    local reason_note err_key
+    local threads_json="[]" threads_status=0 unresolved_count=0 threads_err last_threads_err="" last_threads_key=""
+    local reason_note err_key probe_budget
     local first_poll=1
 
     while true; do
@@ -414,17 +432,50 @@ wait_for_ci() {
         fi
         first_poll=0
 
+        # Parse review threads already returned in meta_json before blocking on
+        # CI queries so a slow/timed-out workflow-run or checks probe cannot
+        # hide known unresolved feedback.
+        threads_status=0
+        unresolved_count=0
+        threads_json="[]"
+        : > "$WORK_TMP/threads.err"
+        threads_json="$(filter_unresolved_threads "$meta_json" 2>"$WORK_TMP/threads.err")" || threads_status=$?
+        threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;s/^jq: parse error: //;p;q;}' "$WORK_TMP/threads.err" 2>/dev/null || true)"
+        if [[ -z "${threads_err//[[:space:]]/}" ]]; then
+            threads_err=""
+        fi
+        if [[ "$threads_status" -ne 0 ]]; then
+            threads_json="[]"
+            if [[ -n "$threads_err" ]]; then
+                last_threads_err="$threads_err"
+            fi
+        else
+            last_threads_err=""
+            last_threads_key=""
+            unresolved_count="$(printf '%s' "$threads_json" | jq 'length')"
+        fi
+
+        probe_budget="$remaining"
+        if [[ "$unresolved_count" -gt 0 && "$probe_budget" -gt 10 ]]; then
+            probe_budget=10
+        fi
+
         # Query active workflow runs BEFORE checks to avoid a TOCTOU race where a
         # finishing workflow disappears after checks were already read.
         runs_status=0
         runs_ok=1
-        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining" "$WORK_TMP/runs.err")" || runs_status=$?
+        active_runs_json="$(fetch_active_runs "$head_oid" "$probe_budget" "$WORK_TMP/runs.err")" || runs_status=$?
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
 
         if [[ "$runs_status" -ne 0 ]]; then
             if [[ "$runs_status" -eq 124 ]]; then
+                if [[ "$unresolved_count" -gt 0 ]]; then
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI check status is unavailable)."
+                    print_unresolved_threads "$threads_json"
+                    return 1
+                fi
                 print_stuck "$last_threads_err"
                 return 3
             fi
@@ -437,6 +488,11 @@ wait_for_ci() {
                 return 1
             fi
             if [[ "$remaining" -le 0 ]]; then
+                if [[ "$unresolved_count" -gt 0 ]]; then
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI check status is unavailable)."
+                    print_unresolved_threads "$threads_json"
+                    return 1
+                fi
                 print_stuck "$last_threads_err"
                 return 3
             fi
@@ -450,19 +506,34 @@ wait_for_ci() {
         }
 
         if [[ "$remaining" -le 0 ]]; then
+            if [[ "$unresolved_count" -gt 0 ]]; then
+                echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI check status is unavailable)."
+                print_unresolved_threads "$threads_json"
+                return 1
+            fi
             print_stuck "$last_threads_err"
             return 3
         fi
 
+        probe_budget="$remaining"
+        if [[ "$unresolved_count" -gt 0 && "$probe_budget" -gt 10 ]]; then
+            probe_budget=10
+        fi
+
         checks_status=0
         checks_ok=1
-        checks_json="$(fetch_checks "$remaining" "$WORK_TMP/checks.err")" || checks_status=$?
+        checks_json="$(fetch_checks "$probe_budget" "$WORK_TMP/checks.err")" || checks_status=$?
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
 
         if [[ "$checks_status" -ne 0 ]]; then
             if [[ "$checks_status" -eq 124 ]]; then
+                if [[ "$unresolved_count" -gt 0 ]]; then
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI check status is unavailable)."
+                    print_unresolved_threads "$threads_json"
+                    return 1
+                fi
                 print_stuck "$last_threads_err"
                 return 3
             fi
@@ -471,6 +542,11 @@ wait_for_ci() {
                 return 1
             fi
             if [[ "$remaining" -le 0 ]]; then
+                if [[ "$unresolved_count" -gt 0 ]]; then
+                    echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; exiting early while CI check status is unavailable)."
+                    print_unresolved_threads "$threads_json"
+                    return 1
+                fi
                 print_stuck "$last_threads_err"
                 return 3
             fi
@@ -517,20 +593,7 @@ wait_for_ci() {
             return 0
         fi
 
-        # Fail fast on unresolved review threads already returned in meta_json
-        # while CI is still pending or queued.
-        threads_status=0
-        : > "$WORK_TMP/threads.err"
-        threads_json="$(filter_unresolved_threads "$meta_json" 2>"$WORK_TMP/threads.err")" || threads_status=$?
-        threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;s/^jq: parse error: //;p;q;}' "$WORK_TMP/threads.err" 2>/dev/null || true)"
-        if [[ -z "${threads_err//[[:space:]]/}" ]]; then
-            threads_err=""
-        fi
-
         if [[ "$threads_status" -ne 0 ]]; then
-            if [[ -n "$threads_err" ]]; then
-                last_threads_err="$threads_err"
-            fi
             if [[ "$remaining" -le 0 ]]; then
                 print_stuck "$last_threads_err"
                 return 3
@@ -544,22 +607,17 @@ wait_for_ci() {
                 fi
                 last_threads_key="$err_key"
             fi
-        else
-            last_threads_err=""
-            last_threads_key=""
-            unresolved_count="$(printf '%s' "$threads_json" | jq 'length')"
-            if [[ "$unresolved_count" -gt 0 ]]; then
-                if [[ "$checks_ok" -eq 0 || "$runs_ok" -eq 0 ]]; then
-                    reason_note="exiting early while CI check status is unavailable"
-                elif [[ "$check_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
-                    reason_note="exiting early before CI checks appeared"
-                else
-                    reason_note="exiting early while CI is still pending"
-                fi
-                echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; $reason_note)."
-                print_unresolved_threads "$threads_json"
-                return 1
+        elif [[ "$unresolved_count" -gt 0 ]]; then
+            if [[ "$checks_ok" -eq 0 || "$runs_ok" -eq 0 ]]; then
+                reason_note="exiting early while CI check status is unavailable"
+            elif [[ "$check_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
+                reason_note="exiting early before CI checks appeared"
+            else
+                reason_note="exiting early while CI is still pending"
             fi
+            echo "UNRESOLVED: $unresolved_count unresolved review thread(s) on $repo #$pr (${elapsed}s; $reason_note)."
+            print_unresolved_threads "$threads_json"
+            return 1
         fi
 
         if [[ "$remaining" -le 0 ]]; then

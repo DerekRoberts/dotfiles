@@ -28,6 +28,11 @@ case "$1 ${2:-}" in
         else
             cat "$MOCK_DIR/graphql.json"
         fi
+        if [[ -f "$MOCK_DIR/graphql_${gn}.rc" ]]; then
+            exit "$(cat "$MOCK_DIR/graphql_${gn}.rc")"
+        elif [[ -f "$MOCK_DIR/graphql.rc" ]]; then
+            exit "$(cat "$MOCK_DIR/graphql.rc")"
+        fi
         ;;
     "pr checks")
         n=0
@@ -54,7 +59,11 @@ case "$1 ${2:-}" in
             [[ -f "$runs_count_file" ]] && n="$(cat "$runs_count_file")"
             n=$((n + 1))
             printf '%s' "$n" > "$runs_count_file"
-            if [[ -f "$MOCK_DIR/runs_${n}.err" ]]; then
+            if [[ -f "$MOCK_DIR/runs_${n}.sleep" ]]; then
+                exec "$REAL_SLEEP" "$(cat "$MOCK_DIR/runs_${n}.sleep")"
+            elif [[ -f "$MOCK_DIR/runs.sleep" ]]; then
+                exec "$REAL_SLEEP" "$(cat "$MOCK_DIR/runs.sleep")"
+            elif [[ -f "$MOCK_DIR/runs_${n}.err" ]]; then
                 cat "$MOCK_DIR/runs_${n}.err" >&2
                 exit 1
             elif [[ -f "$MOCK_DIR/runs_${n}.jsonl" ]]; then
@@ -109,6 +118,7 @@ chmod +x "$TMP/bin/gh"
 
 # Shorten watch sleeps so tests finish quickly while still using real wall-clock timeout.
 REAL_SLEEP="$(command -v sleep)"
+export REAL_SLEEP
 cat > "$TMP/bin/sleep" <<EOF
 #!/usr/bin/env bash
 exec "$REAL_SLEEP" 0.25
@@ -558,6 +568,43 @@ if [[ "$rc" -eq 1 ]] \
     echo "ok   no-watch: unchanged unresolved thread and pending CI reporting"
 else
     echo "FAIL no-watch: unchanged (rc=$rc): $out"
+    fails=1
+fi
+
+# 42. --watch: gh api graphql exit 1 with partial errors[] + valid meta keeps polling and handles thread error
+new_mock
+write_gql "$MOCK_DIR/graphql_1.json" '[]' '[{"message":"partial thread error"}]'
+echo 1 > "$MOCK_DIR/graphql_1.rc"
+write_gql "$MOCK_DIR/graphql_2.json" '[]'
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql_2.json"
+write_gql "$MOCK_DIR/graphql_3.json" '[]'
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql_3.json"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks_1.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_2.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_3.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 0 ]] \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (partial thread error)" <<< "$out" \
+    && grep -qF "is READY for review" <<< "$out"; then
+    echo "ok   watch: gh api graphql exit 1 with usable meta + errors[] retries cleanly"
+else
+    echo "FAIL watch: partial graphql exit 1 (rc=$rc): $out"
+    fails=1
+fi
+
+# 43. --watch: workflow-run query timeout does not hide already-known unresolved threads
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+echo 10 > "$MOCK_DIR/runs.sleep"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 3 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && grep -qF "UNRESOLVED: 1 unresolved review thread(s)" <<< "$out" \
+    && grep -qF "exiting early while CI check status is unavailable" <<< "$out" \
+    && grep -qF "Thread PRRT_123 by @coderabbitai on scripts/foo.sh:42" <<< "$out"; then
+    echo "ok   watch: workflow-run timeout still exits 1 with known unresolved threads"
+else
+    echo "FAIL watch: workflow-run timeout with threads (rc=$rc): $out"
     fails=1
 fi
 
