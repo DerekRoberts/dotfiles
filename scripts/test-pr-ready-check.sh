@@ -479,6 +479,13 @@ write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
 echo 'gh: Internal Server Error (HTTP 500)' > "$MOCK_DIR/checks.err"
 assert_case "watch: wording while CI check status unavailable" 1 "exiting early while CI check status is unavailable" --watch --timeout 10
 
+# 37b. --watch: accurate wording when workflow runs fetch fails transiently
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Internal Server Error (HTTP 500)' > "$MOCK_DIR/runs.err"
+assert_case "watch: wording while workflow run status unavailable" 1 "exiting early while CI check status is unavailable" --watch --timeout 10
+
 # 38. --watch: multiple unresolved threads including outdated (line: null)
 new_mock
 write_gql "$MOCK_DIR/graphql.json" "$THREAD_MULTI"

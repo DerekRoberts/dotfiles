@@ -180,10 +180,11 @@ print_unresolved_threads() {
 
 print_stuck() {
     local last_err="$1"
+    local base_msg="${2:-CI checks on $repo #$pr still pending or unreported after ${timeout}s}"
     if [[ -n "$last_err" ]]; then
-        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s (last review thread error: $last_err). Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+        echo "STUCK: ${base_msg} (last review thread error: $last_err). Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
     else
-        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+        echo "STUCK: ${base_msg}. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
     fi
 }
 
@@ -338,7 +339,7 @@ wait_for_ci() {
             elapsed=$((current_time - start_time))
             remaining=$((timeout - elapsed))
             if [[ "$meta_status" -eq 124 ]]; then
-                echo "STUCK: Timed out querying PR metadata for $repo #$pr after ${timeout}s." >&2
+                print_stuck "$last_threads_err" "Timed out querying PR metadata for $repo #$pr after ${timeout}s"
                 return 3
             elif [[ "$meta_status" -ne 0 ]]; then
                 if is_permanent_api_error "$WORK_TMP/meta.err"; then
@@ -381,7 +382,7 @@ wait_for_ci() {
                 elapsed=$((current_time - start_time))
                 remaining=$((timeout - elapsed))
                 if [[ "$req_status" -eq 124 ]]; then
-                    echo "STUCK: Timed out querying required checks for $repo #$pr after ${timeout}s." >&2
+                    print_stuck "$last_threads_err" "Timed out querying required checks for $repo #$pr after ${timeout}s"
                     return 3
                 elif [[ "$req_status" -eq 65 ]]; then
                     echo "FAIL: Invalid required status checks JSON for $repo #$pr ($new_base_ref)." >&2
@@ -520,13 +521,7 @@ wait_for_ci() {
         # while CI is still pending or queued.
         threads_status=0
         : > "$WORK_TMP/threads.err"
-        if [[ -z "${meta_json//[[:space:]]/}" ]]; then
-            echo "empty graphql response" > "$WORK_TMP/threads.err"
-            threads_status=1
-            threads_json="[]"
-        else
-            threads_json="$(filter_unresolved_threads "$meta_json" 2>"$WORK_TMP/threads.err")" || threads_status=$?
-        fi
+        threads_json="$(filter_unresolved_threads "$meta_json" 2>"$WORK_TMP/threads.err")" || threads_status=$?
         threads_err="$(sed -n '/[^[:space:]]/{s/^jq: error (at [^)]*): //;s/^jq: parse error: //;p;q;}' "$WORK_TMP/threads.err" 2>/dev/null || true)"
         if [[ -z "${threads_err//[[:space:]]/}" ]]; then
             threads_err=""
@@ -554,7 +549,7 @@ wait_for_ci() {
             last_threads_key=""
             unresolved_count="$(printf '%s' "$threads_json" | jq 'length')"
             if [[ "$unresolved_count" -gt 0 ]]; then
-                if [[ "$checks_ok" -eq 0 ]]; then
+                if [[ "$checks_ok" -eq 0 || "$runs_ok" -eq 0 ]]; then
                     reason_note="exiting early while CI check status is unavailable"
                 elif [[ "$check_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
                     reason_note="exiting early before CI checks appeared"
