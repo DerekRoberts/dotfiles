@@ -155,7 +155,7 @@ query($owner: String!, $name: String!, $pr: Int!) {
         # headRefOid and baseRefName are valid strings so wait_for_ci can keep
         # polling CI and handle review-thread errors cleanly.
         if [[ "$status" -ne 124 && -n "$out" ]] \
-            && printf '%s' "$out" | jq -e '(.errors | type) == "array" and (.data.repository.pullRequest.headRefOid | type == "string" and length > 0) and (.data.repository.pullRequest.baseRefName | type == "string" and length > 0)' >/dev/null 2>&1; then
+            && printf '%s' "$out" | jq -e '(.errors | type) == "array" and (.errors | length) > 0 and (.data.repository.pullRequest.headRefOid | type == "string" and length > 0) and (.data.repository.pullRequest.baseRefName | type == "string" and length > 0)' >/dev/null 2>&1; then
             printf '%s' "$out"
             return 0
         fi
@@ -227,15 +227,6 @@ fetch_active_runs() {
     # Jobs for a queued run do not exist yet, so gh pr checks and statusCheckRollup omit them.
     out="$(run_with_budget "$budget" gh api --paginate "repos/$owner/$name/actions/runs?head_sha=$head_oid&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | {name: (.name // "workflow"), status: (.status // "unknown")}' 2>"$err_file")" || status=$?
     if [[ "$status" -ne 0 ]]; then
-        # gh api graphql exits non-zero when a response contains .errors[], even
-        # alongside usable data. Pass partial responses through when both
-        # headRefOid and baseRefName are valid strings so wait_for_ci can keep
-        # polling CI and handle review-thread errors cleanly.
-        if [[ "$status" -ne 124 && -n "$out" ]] \
-            && printf '%s' "$out" | jq -e '(.errors | type) == "array" and (.data.repository.pullRequest.headRefOid | type == "string" and length > 0) and (.data.repository.pullRequest.baseRefName | type == "string" and length > 0)' >/dev/null 2>&1; then
-            printf '%s' "$out"
-            return 0
-        fi
         if [[ "$status" -ne 124 ]]; then
             cat "$err_file" >&2
         fi
