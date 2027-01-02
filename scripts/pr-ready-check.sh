@@ -69,20 +69,186 @@ fi
 owner="${repo%%/*}"
 name="${repo#*/}"
 
-fetch_checks() {
-    # Bound the request by a remaining-seconds budget when one is passed, so a
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "$WORK_TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_with_budget() {
+    # Bound a command by a remaining-seconds budget when one is passed, so a
     # slow GitHub call cannot run past the watch cap unnoticed.
     local budget="${1:-}"
-    local out=""
+    shift
     if [[ -n "$budget" ]] && command -v timeout >/dev/null 2>&1; then
         if [[ "$budget" -lt 1 ]]; then
             return 124
         fi
-        out="$(timeout "${budget}s" gh pr checks "$pr" --repo "$repo" --json name,state,bucket 2>/dev/null)" || return $?
-        echo "$out"
+        timeout "${budget}s" "$@"
     else
-        gh pr checks "$pr" --repo "$repo" --json name,state,bucket 2>/dev/null || echo "[]"
+        "$@"
     fi
+}
+
+gh_api_get_optional() {
+    # Run gh api GET (optionally paginated); treat HTTP 404 and the GitHub Free
+    # plan-gate HTTP 403 as "not configured" (exit 0, empty stdout). Propagate
+    # timeouts (124) and all other errors loudly.
+    local budget="$1"
+    local paginate="$2"
+    local endpoint="$3"
+    local err_file="$WORK_TMP/gh_api.err"
+    local out status=0
+    local -a cmd=(gh api)
+    if [[ "$paginate" -eq 1 ]]; then
+        cmd+=(--paginate)
+    fi
+    cmd+=("$endpoint")
+    out="$(run_with_budget "$budget" "${cmd[@]}" 2>"$err_file")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -eq 124 ]]; then
+            return 124
+        fi
+        if grep -qE 'HTTP 404|"status":"404"' "$err_file"; then
+            return 0
+        fi
+        if grep -qE 'HTTP 403|"status":"403"' "$err_file" && grep -qi 'Upgrade to GitHub Pro or make this repository public to enable this feature' "$err_file"; then
+            return 0
+        fi
+        cat "$err_file" >&2
+        return "$status"
+    fi
+    printf '%s' "$out"
+}
+
+fetch_pr_meta() {
+    local budget="${1:-}"
+    local err_file="${2:-$WORK_TMP/meta.err}"
+    # shellcheck disable=SC2016
+    local query='
+query($owner: String!, $name: String!, $pr: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      baseRefName
+      headRefOid
+    }
+  }
+}'
+    local out status=0
+    out="$(run_with_budget "$budget" gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr" 2>"$err_file")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -ne 124 ]]; then
+            cat "$err_file" >&2
+        fi
+        return "$status"
+    fi
+    printf '%s' "$out"
+}
+
+fetch_checks() {
+    # Bound the request by a remaining-seconds budget when one is passed.
+    # Treat "no checks reported" as an empty array; propagate timeouts and other errors.
+    local budget="${1:-}"
+    local err_file="${2:-$WORK_TMP/checks.err}"
+    local out status=0
+    out="$(run_with_budget "$budget" gh pr checks "$pr" --repo "$repo" --json name,state,bucket 2>"$err_file")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -eq 124 ]]; then
+            return 124
+        fi
+        if grep -qi 'no checks reported' "$err_file"; then
+            echo "[]"
+            return 0
+        fi
+        cat "$err_file" >&2
+        return "$status"
+    fi
+    printf '%s\n' "$out"
+}
+
+fetch_active_runs() {
+    local head_oid="$1"
+    local budget="${2:-}"
+    local err_file="${3:-$WORK_TMP/runs.err}"
+    local out status=0
+    # Return queued/in-progress/waiting/requested/pending workflow runs on head_oid.
+    # Jobs for a queued run do not exist yet, so gh pr checks and statusCheckRollup omit them.
+    out="$(run_with_budget "$budget" gh api --paginate "repos/$owner/$name/actions/runs?head_sha=$head_oid&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | {name: (.name // "workflow"), status: (.status // "unknown")}' 2>"$err_file")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        if [[ "$status" -ne 124 ]]; then
+            cat "$err_file" >&2
+        fi
+        return "$status"
+    fi
+    if [[ -z "$out" ]]; then
+        echo "[]"
+    elif ! printf '%s\n' "$out" | jq -s '.' 2>"$err_file"; then
+        cat "$err_file" >&2
+        return 65
+    fi
+}
+
+is_permanent_api_error() {
+    local err_file="$1"
+    if grep -qE 'HTTP (401|404)|"status":"(401|404)"' "$err_file"; then
+        return 0
+    fi
+    if grep -qE 'HTTP 403|"status":"403"' "$err_file" && ! grep -qiE 'rate limit|retry-after' "$err_file"; then
+        return 0
+    fi
+    return 1
+}
+
+json_array_len() {
+    printf '%s' "$1" | jq -ser 'if length == 1 and (.[0] | type == "array") and (.[0] | all(type == "object")) then .[0] | length else error("expected JSON array of objects") end'
+}
+
+fetch_required_contexts() {
+    local base_ref="$1"
+    local budget="${2:-}"
+    local encoded_base rules_json="[]" prot_json="[]" status=0
+    local rules_raw prot_raw start_ts rem_budget=""
+
+    encoded_base="$(jq -rn --arg r "$base_ref" '$r | @uri')" || return 65
+    start_ts="$(date +%s)"
+    rem_budget="$budget"
+
+    # Repository rulesets (modern GitHub branch protection)
+    : > "$WORK_TMP/gh_api.err"
+    rules_raw="$(gh_api_get_optional "$rem_budget" 1 "repos/$owner/$name/rules/branches/$encoded_base?per_page=100")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        return "$status"
+    fi
+    if [[ -n "$rules_raw" ]]; then
+        rules_json="$(printf '%s' "$rules_raw" | jq -s 'add // [] | [.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context | select(type == "string" and length > 0)] | unique')" || return 65
+    fi
+
+    if [[ -n "$budget" ]]; then
+        rem_budget=$((budget - ($(date +%s) - start_ts)))
+        if [[ "$rem_budget" -lt 1 ]]; then
+            return 124
+        fi
+    fi
+
+    # Classic branch protection via read-only branch endpoint (avoids admin-only 403/404)
+    : > "$WORK_TMP/gh_api.err"
+    prot_raw="$(gh_api_get_optional "$rem_budget" 0 "repos/$owner/$name/branches/$encoded_base")" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        return "$status"
+    fi
+    if [[ -n "$prot_raw" ]]; then
+        prot_json="$(printf '%s' "$prot_raw" | jq '(.protection.required_status_checks // {}) | if .enforcement_level == "off" then [] else ([.contexts[]?] + [.checks[]?.context] | map(select(type == "string" and length > 0)) | unique) end')" || return 65
+    fi
+
+    jq -n --argjson a "$rules_json" --argjson b "$prot_json" '($a + $b) | unique' || return 65
+}
+
+missing_required_contexts() {
+    local required_json="$1"
+    local checks_json="$2"
+    printf '%s' "$required_json" > "$WORK_TMP/required.json"
+    printf '%s' "$checks_json" > "$WORK_TMP/checks.json"
+    jq -n --slurpfile req "$WORK_TMP/required.json" --slurpfile checks "$WORK_TMP/checks.json" \
+        '($checks[0] | map(.name)) as $reported | [$req[0][] | select(. as $r | ($reported | index($r)) == null)]'
 }
 
 # Ready rule: CANCELLED/TIMED_OUT/FAILURE count as fail. gh puts cancellations
@@ -91,12 +257,20 @@ list_failures() {
     echo "$1" | jq -r '.[] | select(.bucket == "fail" or .bucket == "cancel") | "    - " + (if .bucket == "cancel" then "CANCELLED: " else "FAILED: " end) + .name'
 }
 
-# Wait for this PR's checks until they all finish, any one fails (including
-# CANCELLED), or the cap is hit. Prints progress; returns 0 (done, no
-# failures), 1 (failed), 3 (stuck).
+# Wait for this PR's checks, active workflow runs, and required contexts until
+# they all finish, any check fails (including CANCELLED), or the cap is hit.
+# Prints progress; returns 0 (done, no failures), 1 (failed), 3 (stuck).
 wait_for_ci() {
-    local start_time current_time elapsed remaining sleep_for checks_json pending_count failing_count check_count fetch_status
-    start_time="$(date +%s)"
+    local start_time="$1"
+    local head_oid="$2"
+    local base_ref="$3"
+    local required_json="$4"
+    local current_time elapsed remaining sleep_for
+    local meta_json new_head_oid new_base_ref new_required_json meta_status req_status
+    local checks_json active_runs_json missing_req_json
+    local pending_count failing_count check_count active_run_count missing_req_count
+    local checks_status runs_status checks_ok runs_ok
+    local first_poll=1
 
     while true; do
         current_time="$(date +%s)"
@@ -107,23 +281,166 @@ wait_for_ci() {
             return 3
         fi
 
-        fetch_status=0
-        checks_json="$(fetch_checks "$remaining")" || fetch_status=$?
+        # Refresh PR head SHA on subsequent polls so a new push does not leave
+        # --watch waiting on an obsolete SHA's workflow runs.
+        if [[ "$first_poll" -eq 0 ]]; then
+            meta_status=0
+            meta_json="$(fetch_pr_meta "$remaining" "$WORK_TMP/meta.err")" || meta_status=$?
+            current_time="$(date +%s)"
+            elapsed=$((current_time - start_time))
+            remaining=$((timeout - elapsed))
+            if [[ "$meta_status" -eq 124 ]]; then
+                echo "STUCK: Timed out querying PR metadata for $repo #$pr after ${timeout}s." >&2
+                return 3
+            elif [[ "$meta_status" -ne 0 ]]; then
+                if is_permanent_api_error "$WORK_TMP/meta.err"; then
+                    echo "FAIL: Permanent API error querying PR metadata on $repo #$pr." >&2
+                    return 1
+                fi
+                if [[ "$remaining" -le 0 ]]; then
+                    echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                    return 3
+                fi
+                echo "Waiting for GitHub PR metadata query on $repo #$pr (${elapsed}s / ${timeout}s)..."
+                sleep_for=10
+                if [[ "$remaining" -lt "$sleep_for" ]]; then
+                    sleep_for="$remaining"
+                fi
+                sleep "$sleep_for"
+                continue
+            fi
+
+            new_head_oid="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.headRefOid // empty')" || {
+                echo "FAIL: Could not resolve headRefOid for $repo #$pr." >&2
+                return 1
+            }
+            new_base_ref="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.baseRefName // empty')" || {
+                echo "FAIL: Could not resolve baseRefName for $repo #$pr." >&2
+                return 1
+            }
+            if [[ "$new_head_oid" != "$head_oid" ]]; then
+                echo "Detected new head commit on $repo #$pr (${head_oid:0:7} -> ${new_head_oid:0:7}); refreshing watch."
+                head_oid="$new_head_oid"
+            fi
+            if [[ "$new_base_ref" != "$base_ref" ]]; then
+                if [[ "$remaining" -le 0 ]]; then
+                    echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                    return 3
+                fi
+                req_status=0
+                new_required_json="$(fetch_required_contexts "$new_base_ref" "$remaining")" || req_status=$?
+                current_time="$(date +%s)"
+                elapsed=$((current_time - start_time))
+                remaining=$((timeout - elapsed))
+                if [[ "$req_status" -eq 124 ]]; then
+                    echo "STUCK: Timed out querying required checks for $repo #$pr after ${timeout}s." >&2
+                    return 3
+                elif [[ "$req_status" -eq 65 ]]; then
+                    echo "FAIL: Invalid required status checks JSON for $repo #$pr ($new_base_ref)." >&2
+                    return 1
+                elif [[ "$req_status" -ne 0 ]]; then
+                    if is_permanent_api_error "$WORK_TMP/gh_api.err"; then
+                        echo "FAIL: Permanent API error querying required status checks for $repo #$pr ($new_base_ref)." >&2
+                        return 1
+                    fi
+                    if [[ "$remaining" -le 0 ]]; then
+                        echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                        return 3
+                    fi
+                    echo "Waiting for required status checks query for $repo #$pr ($new_base_ref; ${elapsed}s / ${timeout}s)..."
+                    sleep_for=10
+                    if [[ "$remaining" -lt "$sleep_for" ]]; then
+                        sleep_for="$remaining"
+                    fi
+                    sleep "$sleep_for"
+                    continue
+                fi
+                required_json="$new_required_json"
+                base_ref="$new_base_ref"
+            fi
+            if [[ "$remaining" -le 0 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+        fi
+        first_poll=0
+
+        # Query active workflow runs BEFORE checks to avoid a TOCTOU race where a
+        # finishing workflow disappears after checks were already read.
+        runs_status=0
+        runs_ok=1
+        active_runs_json="$(fetch_active_runs "$head_oid" "$remaining" "$WORK_TMP/runs.err")" || runs_status=$?
         current_time="$(date +%s)"
         elapsed=$((current_time - start_time))
         remaining=$((timeout - elapsed))
 
-        if [[ "$fetch_status" -ne 0 ]]; then
-            if [[ "$remaining" -le 0 || "$fetch_status" -eq 124 ]]; then
+        if [[ "$runs_status" -ne 0 ]]; then
+            if [[ "$runs_status" -eq 124 ]]; then
                 echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
                 return 3
             fi
+            if [[ "$runs_status" -eq 65 ]]; then
+                echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
+                return 1
+            fi
+            if is_permanent_api_error "$WORK_TMP/runs.err"; then
+                echo "FAIL: Permanent API error querying workflow runs on $repo #$pr." >&2
+                return 1
+            fi
+            if [[ "$remaining" -le 0 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+            runs_ok=0
+            active_runs_json="[]"
+        fi
+
+        active_run_count="$(json_array_len "$active_runs_json")" || {
+            echo "FAIL: Invalid workflow runs JSON returned for $repo #$pr." >&2
+            return 1
+        }
+
+        if [[ "$remaining" -le 0 ]]; then
+            echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+            return 3
+        fi
+
+        checks_status=0
+        checks_ok=1
+        checks_json="$(fetch_checks "$remaining" "$WORK_TMP/checks.err")" || checks_status=$?
+        current_time="$(date +%s)"
+        elapsed=$((current_time - start_time))
+        remaining=$((timeout - elapsed))
+
+        if [[ "$checks_status" -ne 0 ]]; then
+            if [[ "$checks_status" -eq 124 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+            if is_permanent_api_error "$WORK_TMP/checks.err"; then
+                echo "FAIL: Permanent API error querying CI checks on $repo #$pr." >&2
+                return 1
+            fi
+            if [[ "$remaining" -le 0 ]]; then
+                echo "STUCK: CI checks on $repo #$pr still pending or unreported after ${timeout}s. Leave not-Ready for a later pass (CI failure check or a re-check)." >&2
+                return 3
+            fi
+            checks_ok=0
             checks_json="[]"
         fi
 
-        check_count="$(echo "$checks_json" | jq 'length')"
-        pending_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "pending")] | length')"
-        failing_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
+        check_count="$(json_array_len "$checks_json")" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
+        pending_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "pending")] | length')" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
+        failing_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')" || {
+            echo "FAIL: Invalid CI checks JSON returned for $repo #$pr." >&2
+            return 1
+        }
 
         # Conclusive failure is reported even if the fetch landed just past the cap.
         if [[ "$failing_count" -gt 0 ]]; then
@@ -132,7 +449,20 @@ wait_for_ci() {
             return 1
         fi
 
-        if [[ "$check_count" -gt 0 && "$pending_count" -eq 0 ]]; then
+        if [[ "$checks_ok" -eq 1 ]]; then
+            missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")" || {
+                echo "FAIL: Could not compare required checks for $repo #$pr." >&2
+                return 1
+            }
+            missing_req_count="$(printf '%s' "$missing_req_json" | jq -er 'length')" || {
+                echo "FAIL: Invalid missing required checks JSON for $repo #$pr." >&2
+                return 1
+            }
+        else
+            missing_req_count=0
+        fi
+
+        if [[ "$checks_ok" -eq 1 && "$runs_ok" -eq 1 && "$check_count" -gt 0 && "$pending_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
             # Conclusive completion, even if the fetch landed just past the cap.
             echo "CI checks finished on $repo #$pr (${elapsed}s; 0 pending, 0 failing)."
             return 0
@@ -143,10 +473,12 @@ wait_for_ci() {
             return 3
         fi
 
-        if [[ "$check_count" -eq 0 ]]; then
+        if [[ "$checks_ok" -eq 0 || "$runs_ok" -eq 0 ]]; then
+            echo "Waiting for GitHub CI status query on $repo #$pr (${elapsed}s / ${timeout}s)..."
+        elif [[ "$check_count" -eq 0 && "$active_run_count" -eq 0 && "$missing_req_count" -eq 0 ]]; then
             echo "Waiting for CI checks to appear on $repo #$pr (${elapsed}s / ${timeout}s)..."
         else
-            echo "Waiting for $pending_count pending CI check(s) on $repo #$pr (${elapsed}s / ${timeout}s)..."
+            echo "Waiting for CI on $repo #$pr (${pending_count} pending check(s), ${active_run_count} active workflow run(s), ${missing_req_count} missing required check(s); ${elapsed}s / ${timeout}s)..."
         fi
         # Sleep up to 10s, but not past the cap, so a short --timeout is honored.
         sleep_for=10
@@ -198,14 +530,15 @@ query($owner: String!, $name: String!, $pr: Int!) {
     local pr_data
     pr_data="$(gh api graphql -f query="$query" -F owner="$owner" -F name="$name" -F pr="$pr")"
 
-    local state mergeable base_ref head_ref status_state
+    local state mergeable base_ref head_ref head_oid status_state
     state="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.state // empty')"
     mergeable="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.mergeable // empty')"
     base_ref="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.baseRefName // empty')"
     head_ref="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.headRefName // empty')"
+    head_oid="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.headRefOid // empty')"
     status_state="$(echo "$pr_data" | jq -r '.data.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.state // empty')"
 
-    if [[ -z "$state" ]]; then
+    if [[ -z "$state" || -z "$head_oid" || -z "$base_ref" ]]; then
         echo "FAIL: Could not query PR #$pr in $repo"
         return 1
     fi
@@ -252,22 +585,71 @@ query($owner: String!, $name: String!, $pr: Int!) {
         failed=1
     fi
 
-    # 5. CI Status checks
-    # Inspect individual checks for pending or failing
-    local checks_json pending_count failing_count
-    checks_json="$(fetch_checks)"
-    pending_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "pending")] | length')"
-    failing_count="$(echo "$checks_json" | jq '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
+    # 5. CI Status checks, active workflow runs, and required check contexts
+    local checks_json="[]" active_runs_json="[]" required_json="[]" missing_req_json="[]"
+    local checks_ok=1 runs_ok=1 req_ok=1
+    local pending_count=0 failing_count=0 active_run_count=0 missing_req_count=0 total_pending=0
 
-    if [[ "$pending_count" -eq 0 && "$failing_count" -eq 0 && "$status_state" == "SUCCESS" ]]; then
+    # Query active workflow runs BEFORE checks to avoid a TOCTOU race where a
+    # finishing workflow disappears after checks were already read.
+    if ! active_runs_json="$(fetch_active_runs "$head_oid")"; then
+        echo "  ✗ Workflow runs: failed to query active workflow runs for $head_oid"
+        runs_ok=0
+        active_runs_json="[]"
+        failed=1
+    elif ! active_run_count="$(json_array_len "$active_runs_json" 2>/dev/null)"; then
+        echo "  ✗ Workflow runs: invalid JSON returned for active workflow runs"
+        runs_ok=0
+        active_runs_json="[]"
+        failed=1
+    fi
+
+    if ! checks_json="$(fetch_checks)"; then
+        echo "  ✗ CI Checks: failed to query check runs"
+        checks_ok=0
+        checks_json="[]"
+        failed=1
+    elif ! json_array_len "$checks_json" >/dev/null 2>&1; then
+        echo "  ✗ CI Checks: invalid JSON returned for check runs"
+        checks_ok=0
+        checks_json="[]"
+        failed=1
+    else
+        pending_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "pending")] | length')"
+        failing_count="$(printf '%s' "$checks_json" | jq -er '[.[] | select(.bucket == "fail" or .bucket == "cancel")] | length')"
+    fi
+
+    if ! required_json="$(fetch_required_contexts "$base_ref")"; then
+        echo "  ✗ Required checks: failed to query required status checks for $base_ref"
+        req_ok=0
+        required_json="[]"
+        failed=1
+    elif [[ "$checks_ok" -eq 1 ]]; then
+        missing_req_json="$(missing_required_contexts "$required_json" "$checks_json")"
+        missing_req_count="$(echo "$missing_req_json" | jq 'length')"
+    fi
+
+    total_pending=$((pending_count + active_run_count + missing_req_count))
+
+    if [[ "$checks_ok" -eq 1 && "$runs_ok" -eq 1 && "$req_ok" -eq 1 && "$total_pending" -eq 0 && "$failing_count" -eq 0 && "$status_state" == "SUCCESS" ]]; then
         echo "  ✓ CI Checks: SUCCESS (0 pending, 0 failing)"
     else
-        echo "  ✗ CI Checks: $status_state ($pending_count pending, $failing_count failing)"
+        if [[ "$checks_ok" -eq 1 && "$runs_ok" -eq 1 && "$req_ok" -eq 1 ]]; then
+            echo "  ✗ CI Checks: ${status_state:-UNKNOWN} ($total_pending pending, $failing_count failing)"
+        elif [[ "$failing_count" -gt 0 || "$total_pending" -gt 0 || ( "$checks_ok" -eq 1 && -n "$status_state" && "$status_state" != "SUCCESS" ) ]]; then
+            echo "  ✗ CI Checks: ${status_state:-UNKNOWN} (incomplete status; $total_pending pending, $failing_count failing)"
+        fi
         if [[ "$failing_count" -gt 0 ]]; then
             list_failures "$checks_json"
         fi
         if [[ "$pending_count" -gt 0 ]]; then
             echo "$checks_json" | jq -r '.[] | select(.bucket == "pending") | "    - PENDING: " + .name'
+        fi
+        if [[ "$active_run_count" -gt 0 ]]; then
+            echo "$active_runs_json" | jq -r '.[] | "    - PENDING WORKFLOW: " + .name + " (" + .status + ")"'
+        fi
+        if [[ "$missing_req_count" -gt 0 ]]; then
+            echo "$missing_req_json" | jq -r '.[] | "    - PENDING REQUIRED: " + . + " (not yet reported)"'
         fi
         failed=1
     fi
@@ -282,8 +664,42 @@ query($owner: String!, $name: String!, $pr: Int!) {
 }
 
 if [[ "$watch" -eq 1 ]]; then
+    watch_start="$(date +%s)"
+    meta_status=0
+    meta_json="$(fetch_pr_meta "$timeout")" || meta_status=$?
+    if [[ "$meta_status" -eq 124 ]]; then
+        echo "STUCK: Timed out querying PR metadata for $repo #$pr after ${timeout}s." >&2
+        exit 3
+    elif [[ "$meta_status" -ne 0 ]]; then
+        echo "FAIL: Could not query PR metadata for $repo #$pr" >&2
+        exit 1
+    fi
+
+    head_oid="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.headRefOid // empty')" || {
+        echo "FAIL: Could not resolve headRefOid for $repo #$pr." >&2
+        exit 1
+    }
+    base_ref="$(printf '%s' "$meta_json" | jq -er '.data.repository.pullRequest.baseRefName // empty')" || {
+        echo "FAIL: Could not resolve baseRefName for $repo #$pr." >&2
+        exit 1
+    }
+
+    remaining=$((timeout - ($(date +%s) - watch_start)))
+    req_status=0
+    required_json="$(fetch_required_contexts "$base_ref" "$remaining")" || req_status=$?
+    if [[ "$req_status" -eq 124 ]]; then
+        echo "STUCK: Timed out querying required checks for $repo #$pr after ${timeout}s." >&2
+        exit 3
+    elif [[ "$req_status" -eq 65 ]]; then
+        echo "FAIL: Invalid required status checks JSON for $repo #$pr ($base_ref)." >&2
+        exit 1
+    elif [[ "$req_status" -ne 0 ]]; then
+        echo "FAIL: Could not query required status checks for $repo #$pr ($base_ref)" >&2
+        exit 1
+    fi
+
     ci_status=0
-    wait_for_ci || ci_status=$?
+    wait_for_ci "$watch_start" "$head_oid" "$base_ref" "$required_json" || ci_status=$?
     if [[ "$ci_status" -ne 0 ]]; then
         exit "$ci_status"
     fi
