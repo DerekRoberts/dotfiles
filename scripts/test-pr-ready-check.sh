@@ -28,6 +28,11 @@ case "$1 ${2:-}" in
         else
             cat "$MOCK_DIR/graphql.json"
         fi
+        if [[ -f "$MOCK_DIR/graphql_${gn}.rc" ]]; then
+            exit "$(cat "$MOCK_DIR/graphql_${gn}.rc")"
+        elif [[ -f "$MOCK_DIR/graphql.rc" ]]; then
+            exit "$(cat "$MOCK_DIR/graphql.rc")"
+        fi
         ;;
     "pr checks")
         n=0
@@ -54,7 +59,11 @@ case "$1 ${2:-}" in
             [[ -f "$runs_count_file" ]] && n="$(cat "$runs_count_file")"
             n=$((n + 1))
             printf '%s' "$n" > "$runs_count_file"
-            if [[ -f "$MOCK_DIR/runs_${n}.err" ]]; then
+            if [[ -f "$MOCK_DIR/runs_${n}.sleep" ]]; then
+                exec "$REAL_SLEEP" "$(cat "$MOCK_DIR/runs_${n}.sleep")"
+            elif [[ -f "$MOCK_DIR/runs.sleep" ]]; then
+                exec "$REAL_SLEEP" "$(cat "$MOCK_DIR/runs.sleep")"
+            elif [[ -f "$MOCK_DIR/runs_${n}.err" ]]; then
                 cat "$MOCK_DIR/runs_${n}.err" >&2
                 exit 1
             elif [[ -f "$MOCK_DIR/runs_${n}.jsonl" ]]; then
@@ -109,6 +118,7 @@ chmod +x "$TMP/bin/gh"
 
 # Shorten watch sleeps so tests finish quickly while still using real wall-clock timeout.
 REAL_SLEEP="$(command -v sleep)"
+export REAL_SLEEP
 cat > "$TMP/bin/sleep" <<EOF
 #!/usr/bin/env bash
 exec "$REAL_SLEEP" 0.25
@@ -386,5 +396,216 @@ new_mock
 echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
 echo 'gh: Resource not accessible by integration (HTTP 403)' > "$MOCK_DIR/protection.err"
 assert_case "no-watch: non-plan-gate 403 on branch protection fails loudly" 1 "failed to query required status checks"
+
+# Helper to emit a full graphql payload with custom reviewThreads JSON
+write_gql() {
+    local dest="$1" threads_json="$2" errors_json="${3:-}"
+    if [[ -n "$errors_json" ]]; then
+        jq -n --argjson t "$threads_json" --argjson e "$errors_json" '{
+            errors: $e,
+            data: { repository: { pullRequest: {
+                state: "OPEN", mergeable: "MERGEABLE", baseRefName: "main",
+                headRefName: "feat/test", headRefOid: "8efceed000000000000000000000000000000000",
+                commits: { nodes: [ { commit: { statusCheckRollup: { state: "PENDING" } } } ] },
+                reviewThreads: { totalCount: ($t | length), nodes: $t }
+            } } }
+        }' > "$dest"
+    else
+        jq -n --argjson t "$threads_json" '{
+            data: { repository: { pullRequest: {
+                state: "OPEN", mergeable: "MERGEABLE", baseRefName: "main",
+                headRefName: "feat/test", headRefOid: "8efceed000000000000000000000000000000000",
+                commits: { nodes: [ { commit: { statusCheckRollup: { state: "PENDING" } } } ] },
+                reviewThreads: { totalCount: ($t | length), nodes: $t }
+            } } }
+        }' > "$dest"
+    fi
+}
+
+THREAD_UNRESOLVED='[{"id":"PRRT_123","isResolved":false,"comments":{"nodes":[{"path":"scripts/foo.sh","line":42,"author":{"login":"coderabbitai"}}]}}]'
+THREAD_RESOLVED='[{"id":"PRRT_999","isResolved":true,"comments":{"nodes":[{"path":"scripts/foo.sh","line":10,"author":{"login":"coderabbitai"}}]}}]'
+THREAD_MULTI='[{"id":"PRRT_1","isResolved":false,"comments":{"nodes":[{"path":"a.sh","line":10,"author":{"login":"coderabbitai"}}]}},{"id":"PRRT_2","isResolved":false,"comments":{"nodes":[{"path":"b.sh","line":null,"author":{"login":"kilo-code-bot"}}]}}]'
+
+# 32. --watch: exits 1 early on unresolved review thread while CI is pending (poll 1)
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && [[ "$(cat "$MOCK_DIR/checks_call_count")" -eq 1 ]] \
+    && grep -qF "exiting early while CI is still pending" <<< "$out" \
+    && grep -qF "Thread PRRT_123 by @coderabbitai on scripts/foo.sh:42" <<< "$out"; then
+    echo "ok   watch: exits early on unresolved thread while CI pending"
+else
+    echo "FAIL watch: early exit poll 1 (rc=$rc checks=$(cat "$MOCK_DIR/checks_call_count" 2>/dev/null || echo 0)): $out"
+    fails=1
+fi
+
+# 33. --watch: exits 1 early when unresolved thread appears on poll 2 (meta refresh)
+new_mock
+write_gql "$MOCK_DIR/graphql_1.json" '[]'
+write_gql "$MOCK_DIR/graphql_2.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && [[ "$(cat "$MOCK_DIR/gql_call_count")" -eq 2 ]] \
+    && grep -qF "Thread PRRT_123 by @coderabbitai on scripts/foo.sh:42" <<< "$out"; then
+    echo "ok   watch: exits early when unresolved thread appears on poll 2"
+else
+    echo "FAIL watch: early exit poll 2 (rc=$rc gql=$(cat "$MOCK_DIR/gql_call_count" 2>/dev/null || echo 0)): $out"
+    fails=1
+fi
+
+# 34. --watch: waits when only resolved threads exist, then READY when CI completes
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_RESOLVED"
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql.json"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks_1.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_2.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_3.json"
+assert_case "watch: waits on resolved-only threads then READY" 0 "is READY for review" --watch --timeout 10
+
+# 35. --watch: CI failure takes precedence over unresolved thread
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"FAILURE","bucket":"fail"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] && grep -qF "FAILED:" <<< "$out" && ! grep -qF "UNRESOLVED:" <<< "$out"; then
+    echo "ok   watch: CI failure reported before unresolved thread"
+else
+    echo "FAIL watch: CI failure precedence (rc=$rc): $out"
+    fails=1
+fi
+
+# 36. --watch: accurate wording when unresolved thread appears before CI checks
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo "no checks reported on the 'feat/test' branch" > "$MOCK_DIR/checks.err"
+assert_case "watch: wording before CI checks appear" 1 "exiting early before CI checks appeared" --watch --timeout 10
+
+# 37. --watch: accurate wording when check status fetch fails transiently
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo 'gh: Internal Server Error (HTTP 500)' > "$MOCK_DIR/checks.err"
+assert_case "watch: wording while CI check status unavailable" 1 "exiting early while CI check status is unavailable" --watch --timeout 10
+
+# 37b. --watch: accurate wording when workflow runs fetch fails transiently
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"GitGuardian Security Checks","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks.json"
+echo 'gh: Internal Server Error (HTTP 500)' > "$MOCK_DIR/runs.err"
+assert_case "watch: wording while workflow run status unavailable" 1 "exiting early while CI check status is unavailable" --watch --timeout 10
+
+# 38. --watch: multiple unresolved threads including outdated (line: null)
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_MULTI"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && grep -qF "2 unresolved review thread(s)" <<< "$out" \
+    && grep -qF "PRRT_1 by @coderabbitai on a.sh:10" <<< "$out" \
+    && grep -qF "PRRT_2 by @kilo-code-bot on b.sh:0" <<< "$out"; then
+    echo "ok   watch: prints multiple unresolved threads including outdated"
+else
+    echo "FAIL watch: multiple unresolved threads (rc=$rc): $out"
+    fails=1
+fi
+
+# 39. --watch: partial GraphQL errors[] retries cleanly with deduplication and clean reason
+new_mock
+write_gql "$MOCK_DIR/graphql_1.json" '[]' '[{"message":"rate limit"}]'
+write_gql "$MOCK_DIR/graphql_2.json" '[]' '[{"message":{"a":1}}]'
+write_gql "$MOCK_DIR/graphql_3.json" '[]' '[{"message":""}]'
+write_gql "$MOCK_DIR/graphql_4.json" '[]' '[{"message":"   "}]'
+write_gql "$MOCK_DIR/graphql_5.json" '[]' '["boom"]'
+write_gql "$MOCK_DIR/graphql_6.json" '[]' '[{},{"message":"real reason"}]'
+jq 'del(.data.repository.pullRequest.reviewThreads)' "$MOCK_DIR/graphql.json" > "$MOCK_DIR/graphql_7.json"
+write_gql "$MOCK_DIR/graphql_8.json" '[]'
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql_8.json"
+for i in 1 2 3 4 5 6 7; do
+    echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks_${i}.json"
+done
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_8.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_9.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 0 ]] \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (rate limit)" <<< "$out" \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (graphql error)" <<< "$out" \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (real reason)" <<< "$out" \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (missing reviewThreads nodes)" <<< "$out" \
+    && [[ "$(grep -c 'could not check review threads' <<< "$out")" -eq 4 ]] \
+    && ! grep -qF 'jq:' <<< "$out" \
+    && grep -qF "is READY for review" <<< "$out"; then
+    echo "ok   watch: retries malformed/errors[] GraphQL payloads with deduped clean reasons"
+else
+    echo "FAIL watch: malformed/errors[] retry (rc=$rc): $out"
+    fails=1
+fi
+
+# 40. --watch: persistent review-thread error deduplicates notes and prints last error on STUCK
+new_mock
+write_gql "$MOCK_DIR/graphql.json" '[]' '[{"message":"persistent boom"}]'
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 3 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 3 ]] \
+    && [[ "$(grep -c 'could not check review threads' <<< "$out")" -eq 1 ]] \
+    && grep -qE 'STUCK:.*last review thread error: persistent boom' <<< "$out"; then
+    echo "ok   watch: persistent thread error deduplicates and reports last error on STUCK"
+else
+    echo "FAIL watch: persistent thread error STUCK (rc=$rc): $out"
+    fails=1
+fi
+
+# 41. no-watch: unchanged unresolved review thread reporting
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && grep -qF "=== Ready Check: MinionTech/vexilon #1046 ===" <<< "$out" \
+    && grep -qF "PRRT_123" <<< "$out" \
+    && grep -qF "PENDING: e2e" <<< "$out"; then
+    echo "ok   no-watch: unchanged unresolved thread and pending CI reporting"
+else
+    echo "FAIL no-watch: unchanged (rc=$rc): $out"
+    fails=1
+fi
+
+# 42. --watch: gh api graphql exit 1 with partial errors[] + valid meta keeps polling and handles thread error
+new_mock
+write_gql "$MOCK_DIR/graphql_1.json" '[]' '[{"message":"partial thread error"}]'
+echo 1 > "$MOCK_DIR/graphql_1.rc"
+write_gql "$MOCK_DIR/graphql_2.json" '[]'
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql_2.json"
+write_gql "$MOCK_DIR/graphql_3.json" '[]'
+sed -i 's/"PENDING"/"SUCCESS"/' "$MOCK_DIR/graphql_3.json"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks_1.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_2.json"
+echo '[{"name":"e2e","state":"SUCCESS","bucket":"pass"}]' > "$MOCK_DIR/checks_3.json"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 10 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 0 ]] \
+    && grep -qF "could not check review threads on MinionTech/vexilon #1046 (partial thread error)" <<< "$out" \
+    && grep -qF "is READY for review" <<< "$out"; then
+    echo "ok   watch: gh api graphql exit 1 with usable meta + errors[] retries cleanly"
+else
+    echo "FAIL watch: partial graphql exit 1 (rc=$rc): $out"
+    fails=1
+fi
+
+# 43. --watch: workflow-run query timeout does not hide already-known unresolved threads
+new_mock
+write_gql "$MOCK_DIR/graphql.json" "$THREAD_UNRESOLVED"
+echo '[{"name":"e2e","state":"IN_PROGRESS","bucket":"pending"}]' > "$MOCK_DIR/checks.json"
+echo 10 > "$MOCK_DIR/runs.sleep"
+out="$("$SCRIPT" 1046 --repo MinionTech/vexilon --watch --timeout 3 2>&1)" && rc=0 || rc=$?
+if [[ "$rc" -eq 1 ]] \
+    && grep -qF "UNRESOLVED: 1 unresolved review thread(s)" <<< "$out" \
+    && grep -qF "exiting early while CI check status is unavailable" <<< "$out" \
+    && grep -qF "Thread PRRT_123 by @coderabbitai on scripts/foo.sh:42" <<< "$out"; then
+    echo "ok   watch: workflow-run timeout still exits 1 with known unresolved threads"
+else
+    echo "FAIL watch: workflow-run timeout with threads (rc=$rc): $out"
+    fails=1
+fi
 
 exit "$fails"
